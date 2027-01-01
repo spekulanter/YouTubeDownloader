@@ -53,11 +53,11 @@ interface QueueProps {
   onParallel: (value: number) => void;
   onCancel: (id: string) => void;
   onRetry: (id: string) => void;
-  onOpenFolder: (path: string) => void;
+  onShow: (job: Job) => void;
   onHideFinished: () => void;
 }
 
-export function Queue({ jobs, parallel, onParallel, onCancel, onRetry, onOpenFolder, onHideFinished }: QueueProps) {
+export function Queue({ jobs, parallel, onParallel, onCancel, onRetry, onShow, onHideFinished }: QueueProps) {
   const shown = queueOrder(jobs);
   const card = useRef<HTMLElement>(null);
   const before = useRef(0);
@@ -109,7 +109,7 @@ export function Queue({ jobs, parallel, onParallel, onCancel, onRetry, onOpenFol
           <div className="queue-actions">
             {isUnfinished(job) && <button className="cancel" disabled={job.cancelling} onClick={() => onCancel(job.id)}>Zrušiť</button>}
             {(job.status === "failed" || job.status === "cancelled") && <button className="text-button" onClick={() => onRetry(job.id)}><RotateCcw size={14} /> Skúsiť znova</button>}
-            {job.status === "completed" && <button className="text-button" onClick={() => onOpenFolder(job.outputDir)}><FolderOpen size={15} /> Otvoriť priečinok</button>}
+            {job.status === "completed" && <button className="text-button" onClick={() => onShow(job)}><FolderOpen size={15} /> {job.filePath ? "Ukázať súbor" : "Otvoriť priečinok"}</button>}
           </div>
         </article>
       ))}

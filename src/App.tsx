@@ -6,7 +6,6 @@ import {
   ChevronDown,
   Clock3,
   Download,
-  ExternalLink,
   FileAudio,
   FileVideo2,
   FolderOpen,
@@ -31,6 +30,7 @@ import type {
   AudioFormat,
   Codec,
   CookieBrowser,
+  HistoryItem,
   Quality,
   ToolStatus,
   VideoContainer,
@@ -138,8 +138,14 @@ function App() {
     setError(added ? "" : "Toto video s rovnakým nastavením už je vo fronte.");
   }
 
-  function openFolder(path: string) {
-    backend.openFolder(path).catch((e) => setError(String(e)));
+  async function showDownload({ filePath, outputDir: folder }: HistoryItem) {
+    setError("");
+    try {
+      if (!filePath) await backend.openFolder(folder);
+      else if (!await backend.revealFile(filePath, folder)) setError("Súbor už v priečinku nie je, bol presunutý, premenovaný alebo zmazaný. Otvoril som aspoň priečinok.");
+    } catch (e) {
+      setError(String(e));
+    }
   }
 
   async function updateYtDlp() {
@@ -289,7 +295,7 @@ function App() {
         )}
 
         <Queue jobs={jobs} parallel={settings.parallel} onParallel={(parallel) => changeSettings({ parallel })}
-          onCancel={cancel} onRetry={retry} onOpenFolder={openFolder} onHideFinished={hideFinished} />
+          onCancel={cancel} onRetry={retry} onShow={showDownload} onHideFinished={hideFinished} />
 
         <section className="history-card">
           <div className="section-title"><div><History size={19} /><h2>História</h2></div>{history.length > 0 && <button onClick={clearHistory}>Vymazať</button>}</div>
@@ -298,7 +304,7 @@ function App() {
               {item.thumbnail ? <img src={item.thumbnail} alt="" /> : <div className="history-placeholder"><FileVideo2 size={18} /></div>}
               <div><strong>{item.title}</strong><span>{new Date(item.createdAt).toLocaleString("sk-SK")}</span></div>
               <span className={`status-dot ${item.status}`} title={item.status} />
-              <button className="icon-button small" onClick={() => openFolder(item.outputDir)} title="Otvoriť priečinok"><ExternalLink size={15} /></button>
+              <button className="icon-button small" onClick={() => showDownload(item)} title={item.filePath ? "Ukázať súbor v priečinku" : "Otvoriť priečinok"}><FolderOpen size={15} /></button>
             </article>
           ))}
         </section>

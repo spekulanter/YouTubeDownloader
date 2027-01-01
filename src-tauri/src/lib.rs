@@ -721,13 +721,20 @@ async fn open_folder(path: String) -> Result<(), String> {
     if !directory.is_dir() {
         return Err("Priečinok už neexistuje alebo nie je dostupný.".into());
     }
-    #[cfg(target_os = "windows")]
-    Command::new("explorer.exe").arg(&directory).spawn().map_err(|e| format!("Priečinok sa nepodarilo otvoriť: {e}"))?;
-    #[cfg(target_os = "macos")]
-    Command::new("open").arg(&directory).spawn().map_err(|e| format!("Priečinok sa nepodarilo otvoriť: {e}"))?;
-    #[cfg(all(unix, not(target_os = "macos")))]
-    Command::new("xdg-open").arg(&directory).spawn().map_err(|e| format!("Priečinok sa nepodarilo otvoriť: {e}"))?;
-    Ok(())
+    tauri_plugin_opener::open_path(&directory, None::<&str>).map_err(|e| format!("Priečinok sa nepodarilo otvoriť: {e}"))
+}
+
+/// Open the folder with the downloaded file selected. False means the file is not there
+/// any more and only its folder was opened.
+#[tauri::command]
+async fn reveal_file(path: String, folder: String) -> Result<bool, String> {
+    let file = PathBuf::from(path);
+    if !file.is_file() {
+        open_folder(folder).await?;
+        return Ok(false);
+    }
+    tauri_plugin_opener::reveal_item_in_dir(&file).map_err(|e| format!("Súbor sa nepodarilo ukázať: {e}"))?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -835,6 +842,7 @@ pub fn run() {
             start_download,
             cancel_download,
             open_folder,
+            reveal_file,
             update_yt_dlp
         ])
         .run(tauri::generate_context!())
@@ -928,6 +936,13 @@ mod tests {
         assert!(state.is_cancelled("job"));
         assert!(!state.runs_as("job", 11));
         assert!(state.finish("job"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_file_that_is_gone_with_its_folder_is_reported() {
+        let gone = "C:\\nowhere\\at all".to_string();
+        assert!(open_folder(gone.clone()).await.is_err());
+        assert!(reveal_file(format!("{gone}\\video.mp4"), gone).await.is_err());
     }
 
     #[test]
