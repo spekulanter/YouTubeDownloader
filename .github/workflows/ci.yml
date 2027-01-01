@@ -83,7 +83,7 @@ jobs:
 
   mac:
     name: macOS app
-    runs-on: macos-latest # Apple Silicon
+    runs-on: macos-15 # Apple Silicon; the newest one had no free machines for hours
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
