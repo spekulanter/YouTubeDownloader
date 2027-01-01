@@ -248,7 +248,7 @@ fn trial() -> Option<String> {
 }
 
 /// The NSIS installer leaves its uninstaller beside the app.
-fn is_installed() -> bool {
+pub fn is_installed() -> bool {
     let beside = || Some(std::env::current_exe().ok()?.parent()?.join("uninstall.exe").is_file());
     trial().is_some() || beside().unwrap_or(false)
 }

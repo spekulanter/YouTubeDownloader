@@ -19,6 +19,8 @@ export interface Settings {
   parallel: number;
   /** Look for a newer version of the app at every start. */
   checkUpdates: boolean;
+  /** Tell about finished downloads while another window is in front. */
+  notifications: boolean;
 }
 
 export const defaultSettings: Settings = {
@@ -35,6 +37,7 @@ export const defaultSettings: Settings = {
   cookies: "none",
   parallel: 2,
   checkUpdates: true,
+  notifications: true,
 };
 
 const isBoolean = (value: unknown) => typeof value === "boolean";
@@ -56,6 +59,7 @@ const isValid: Record<keyof Settings, (value: unknown) => boolean> = {
   cookies: oneOf("none", "edge", "chrome", "firefox"),
   parallel: (value) => value === 1 || value === 2 || value === 3,
   checkUpdates: isBoolean,
+  notifications: isBoolean,
 };
 
 /** Every value is checked on its own: one bad value does not lose the others. */

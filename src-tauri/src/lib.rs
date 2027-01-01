@@ -1,4 +1,5 @@
 mod children;
+mod notify;
 mod update;
 
 use serde::{Deserialize, Serialize};
@@ -938,6 +939,7 @@ pub fn run() {
             open_folder,
             reveal_file,
             update_yt_dlp,
+            notify::notify,
             update::check_update,
             update::install_update,
             update::open_release_page

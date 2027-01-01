@@ -11,6 +11,7 @@
 - „Ukázať súbor“ otvorí Prieskumník s označeným súborom.
 - Vlastná horná lišta vo farbe appky, v svetlom aj tmavom režime.
 - Appka upozorní na novú verziu a sama sa aktualizuje.
+- Oznámenie Windows, keď sa sťahovanie dokončí alebo zlyhá, a priebeh na ikone v paneli úloh. Oznámenia sa dajú vypnúť.
 
 ### Opravené
 - Zatvorenie okna počas sťahovania ukončí aj yt-dlp. Prerušené videá sa dajú obnoviť z histórie.

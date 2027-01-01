@@ -30,6 +30,7 @@ import { errorText, statusText } from "./labels";
 import { useSettings } from "./settings";
 import { useTheme } from "./theme";
 import { useDownloads } from "./useDownloads";
+import { useNews } from "./useNews";
 import { useUpdate } from "./useUpdate";
 import { isVideoLink } from "./youtube";
 import type {
@@ -70,6 +71,7 @@ function App() {
   const update = useUpdate(settings.checkUpdates);
 
   const { jobs, add, cancel, retry, retryInterrupted, hideFinished, clearHistory } = useDownloads(settings.parallel, setError);
+  useNews(jobs, settings.notifications);
   const history = jobs.filter((job) => !job.current).reverse();
   const unfinished = jobs.filter(isUnfinished).length;
   const interrupted = history.filter((job) => job.status === "interrupted" && job.request).length;
@@ -223,6 +225,12 @@ function App() {
               <button className="text-button" onClick={updateYtDlp} disabled={updating || unfinished > 0 || !tools?.ytDlp.available}>
                 <RefreshCw className={updating ? "spin" : ""} size={15} /> Aktualizovať yt-dlp
               </button>
+              <div className="panel-row">
+                <label className="check">
+                  <input type="checkbox" checked={settings.notifications} onChange={(e) => changeSettings({ notifications: e.target.checked })} />
+                  <span>Oznámiť, keď sa sťahovanie dokončí alebo zlyhá<small>Oznámenie Windows sa ukáže, len keď máš v popredí iné okno. Kliknutím naň sa vrátiš do appky.</small></span>
+                </label>
+              </div>
               <UpdateSettings update={update} atStart={settings.checkUpdates} onAtStart={(checkUpdates) => changeSettings({ checkUpdates })} />
             </section>
           )}

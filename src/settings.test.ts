@@ -17,6 +17,7 @@ describe("parseSettings", () => {
       cookies: "firefox",
       parallel: 3,
       checkUpdates: false,
+      notifications: false,
     };
     expect(parseSettings(JSON.stringify(saved))).toEqual(saved);
   });
