@@ -99,6 +99,8 @@ button:disabled { cursor: not-allowed; opacity: .52; }
 .select-field > div { position: relative; }
 .select-field select { width: 100%; height: 42px; border-radius: 10px; padding: 0 34px 0 12px; appearance: none; }
 .select-field svg { position: absolute; right: 11px; top: 14px; pointer-events: none; color: var(--muted); }
+.select-field > p { height: 42px; margin: 0; padding: 0 12px; display: flex; align-items: center; border: 1px dashed var(--border); border-radius: 10px; color: var(--muted); }
+.settings-hint { margin: 12px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .option-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
 .toggle-card { cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
 .option-icon { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; color: var(--blue); background: rgba(38, 116, 218, .1); }

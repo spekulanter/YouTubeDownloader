@@ -11,6 +11,7 @@ const errorMessages: Record<string, string> = {
   po_token: "YouTube vyžaduje PO Token. Aplikácia ochranu neobchádza; skús najnovší yt-dlp alebo oficiálne podporovaný provider.",
   missing_ffmpeg: "FFmpeg sa nenašiel. Je potrebný na spájanie videa a zvuku aj konverziu audia.",
   missing_js_runtime: "Chýba kompatibilný JavaScript runtime. Nainštaluj Deno 2.3 alebo novší.",
+  no_format: "YouTube pre toto video neponúka zvolenú kombináciu. Vyber iný kontajner, kodek Auto alebo inú kvalitu.",
   unsupported: "Odkaz nie je podporovaný alebo nie je platnou YouTube URL.",
 };
 
@@ -23,7 +24,9 @@ const codecNames: Record<string, string> = { av1: "AV1", vp9: "VP9", h264: "H.26
 /** The choices of a download in a few words. */
 export function describe({ mode, quality, container, codec, audioFormat }: DownloadRequest) {
   if (mode === "audio") return `Audio · ${audioFormat.toUpperCase()}`;
-  return [qualityNames[quality] ?? `${quality}p`, container.toUpperCase(), codecNames[codec]].filter(Boolean).join(" · ");
+  const height = qualityNames[quality] ?? `${quality}p`;
+  if (container === "mp4-h264") return `${height} · MP4 (H.264 + AAC)`;
+  return [height, container.toUpperCase(), codecNames[codec]].filter(Boolean).join(" · ");
 }
 
 export function statusText(job: Job) {

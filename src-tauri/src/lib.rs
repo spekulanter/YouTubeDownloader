@@ -16,6 +16,8 @@ use url::Url;
 
 const PROGRESS_PREFIX: &str = "__SF_PROGRESS__";
 const FILE_PREFIX: &str = "__SF_FILE__";
+/// An MP4 with H.264 and AAC, which every player, television and editor can read.
+const COMPATIBLE_MP4: &str = "mp4-h264";
 /// YouTube now and then refuses a request it accepts a moment later, sometimes twice in
 /// a row. These are the pauses before the second, third and fourth try, in seconds.
 const DOWNLOAD_PAUSES: [u64; 3] = [2, 6, 15];
@@ -249,7 +251,7 @@ fn validate_request(request: &DownloadRequest) -> Result<PathBuf, String> {
     validate_youtube_url(&request.url)?;
     validate_choice(&request.mode, &["video", "audio"], "režim")?;
     validate_choice(&request.quality, &["auto", "best", "4320", "2160", "1440", "1080", "720"], "kvalitu")?;
-    validate_choice(&request.container, &["mp4", "mkv", "webm"], "kontajner")?;
+    validate_choice(&request.container, &["mp4", COMPATIBLE_MP4, "mkv", "webm"], "kontajner")?;
     validate_choice(&request.audio_format, &["mp3", "m4a", "opus"], "audio formát")?;
     validate_choice(&request.codec, &["auto", "av1", "vp9", "h264"], "kodek")?;
     if request.mode == "video" && request.container == "webm" && request.codec == "h264" {
@@ -467,11 +469,21 @@ async fn read_metadata(app: &AppHandle, safe_url: &str, cookies_from_browser: &s
     })
 }
 
+/// The container as FFmpeg and yt-dlp call it.
+fn container_name(request: &DownloadRequest) -> &str {
+    if request.container == COMPATIBLE_MP4 { "mp4" } else { &request.container }
+}
+
 fn format_selector(request: &DownloadRequest) -> String {
     let height = match request.quality.as_str() {
         "4320" | "2160" | "1440" | "1080" | "720" => Some(request.quality.as_str()),
         _ => None,
     };
+    if request.container == COMPATIBLE_MP4 {
+        // Nothing is converted, so both streams have to be right already at YouTube.
+        let video = format!("{}[vcodec^=avc1]", height.map(|h| format!("[height<={h}]")).unwrap_or_default());
+        return format!("bv*{video}+ba[acodec^=mp4a]/b{video}[acodec^=mp4a]");
+    }
     let codec = match request.codec.as_str() {
         "av1" => Some("av01"),
         "vp9" => Some("vp9"),
@@ -523,8 +535,8 @@ fn download_args(request: &DownloadRequest, output: &Path, status: &ToolStatus) 
     } else {
         args.extend([
             "-f".into(), format_selector(request),
-            "--merge-output-format".into(), request.container.clone(),
-            "--remux-video".into(), request.container.clone(),
+            "--merge-output-format".into(), container_name(request).into(),
+            "--remux-video".into(), container_name(request).into(),
         ]);
     }
     if request.subtitles && request.mode == "video" {
@@ -773,9 +785,10 @@ async fn replace_yt_dlp(app: &AppHandle) -> Result<String, String> {
 /// about PO Tokens would hide the real reason.
 fn classify_error(text: &str) -> &'static str {
     match classify_line(&error_line(text)) {
-        "unknown" => match classify_line(text) {
-            code @ ("missing_ffmpeg" | "missing_js_runtime") => code,
-            _ => "unknown",
+        // Without its runtime yt-dlp finds few formats and only a warning says why.
+        code @ ("unknown" | "no_format") => match classify_line(text) {
+            cause @ ("missing_ffmpeg" | "missing_js_runtime") => cause,
+            _ => code,
         },
         code => code,
     }
@@ -793,6 +806,7 @@ fn classify_line(line: &str) -> &'static str {
     else if has(&["ffmpeg"]) && has(&["not found", "not installed"]) { "missing_ffmpeg" }
     else if has(&["javascript runtime", "no supported javascript"]) || has(&["deno"]) && has(&["not found"]) { "missing_js_runtime" }
     else if has(&["unsupported url", "invalid url"]) { "unsupported" }
+    else if has(&["requested format is not available"]) { "no_format" }
     else if has(&[
         "timed out", "getaddrinfo", "failed to resolve", "network is unreachable", "unable to connect", "connection reset",
         "connection aborted", "connection refused", "connection broken", "remote end closed", "incompleteread",
@@ -822,6 +836,7 @@ fn friendly_error(code: &str) -> &'static str {
         "missing_ffmpeg" => "FFmpeg sa nenašiel",
         "missing_js_runtime" => "Chýba JavaScript runtime/Deno",
         "unsupported" => "Odkaz nie je podporovaný",
+        "no_format" => "Zvolený formát nie je dostupný",
         _ => "yt-dlp vrátil chybu",
     }
 }
@@ -968,6 +983,28 @@ mod tests {
     #[test]
     fn selector_applies_resolution_and_codec_as_strict_filters() {
         assert_eq!(format_selector(&request()), "bv*[height<=2160][vcodec^=av01]+(ba)/b[height<=2160][vcodec^=av01]");
+    }
+
+    #[test]
+    fn compatible_mp4_takes_only_h264_and_aac() {
+        let mut options = request();
+        options.container = COMPATIBLE_MP4.into();
+        // The codec is hidden then and keeps its last value.
+        options.codec = "av1".into();
+        options.quality = "1080".into();
+        assert_eq!(format_selector(&options), "bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/b[height<=1080][vcodec^=avc1][acodec^=mp4a]");
+        options.quality = "auto".into();
+        assert_eq!(format_selector(&options), "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[vcodec^=avc1][acodec^=mp4a]");
+
+        let unavailable = ToolInfo { available: false, version: None, path: None, source: None, error: None };
+        let status = ToolStatus { yt_dlp: unavailable.clone(), ffmpeg: unavailable.clone(), deno: unavailable };
+        let args = download_args(&options, Path::new("."), &status);
+        for name in ["--merge-output-format", "--remux-video"] {
+            assert!(args.windows(2).any(|pair| pair[0] == name && pair[1] == "mp4"), "{name}");
+        }
+        assert!(args.contains(&"--embed-thumbnail".into()));
+        assert!(validate_request(&options).is_ok());
+        assert_eq!(classify_error("ERROR: [youtube] x: Requested format is not available. Use --list-formats"), "no_format");
     }
 
     #[test]

@@ -266,13 +266,19 @@ function App() {
                       ["auto", "Auto (odporúčané)"], ["best", "Najlepšia"], ["4320", "8K"], ["2160", "4K"],
                       ["1440", "1440p"], ["1080", "1080p"], ["720", "720p"],
                     ]} />
-                    <Select label="Kontajner" value={container} onChange={(v) => changeSettings({ container: v as VideoContainer })} options={[["mp4", "MP4"], ["mkv", "MKV"], ["webm", "WebM"]]} />
-                    <Select label="Video kodek" value={codec} onChange={(v) => changeSettings({ codec: v as Codec })} options={[["auto", "Auto"], ["av1", "AV1"], ["vp9", "VP9"], ["h264", "H.264"]]} />
+                    <Select label="Kontajner" value={container} onChange={(v) => changeSettings({ container: v as VideoContainer })} options={[["mp4", "MP4"], ["mp4-h264", "MP4 kompatibilné"], ["mkv", "MKV"], ["webm", "WebM"]]} />
+                    {container === "mp4-h264" ? (
+                      <div className="select-field"><span>Video kodek</span><p>H.264 + AAC</p></div>
+                    ) : <Select label="Video kodek" value={codec} onChange={(v) => changeSettings({ codec: v as Codec })} options={[["auto", "Auto"], ["av1", "AV1"], ["vp9", "VP9"], ["h264", "H.264"]]} />}
                   </>
                 ) : (
                   <Select label="Audio formát" value={audioFormat} onChange={(v) => changeSettings({ audioFormat: v as AudioFormat })} options={[["mp3", "MP3"], ["m4a", "M4A"], ["opus", "Opus"]]} />
                 )}
               </div>
+
+              {mode === "video" && container === "mp4-h264" && (
+                <p className="settings-hint">Prehrá ho aj televízor, iPhone, starší počítač či strihový program. YouTube ponúka H.264 zvyčajne najviac v 1080p, pri vyššej kvalite sa preto stiahne najlepšia dostupná.</p>
+              )}
 
               <div className="option-row">
                 {mode === "video" && <Toggle checked={subtitles} onChange={(v) => changeSettings({ subtitles: v })} icon={<Subtitles size={18} />} label="Titulky" description="Stiahnuť a vložiť do súboru" />}

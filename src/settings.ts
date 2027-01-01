@@ -43,7 +43,7 @@ const isValid: Record<keyof Settings, (value: unknown) => boolean> = {
   outputDir: (value) => typeof value === "string",
   mode: oneOf("video", "audio"),
   quality: oneOf("auto", "best", "4320", "2160", "1440", "1080", "720"),
-  container: oneOf("mp4", "mkv", "webm"),
+  container: oneOf("mp4", "mp4-h264", "mkv", "webm"),
   audioFormat: oneOf("mp3", "m4a", "opus"),
   codec: oneOf("auto", "av1", "vp9", "h264"),
   subtitles: isBoolean,

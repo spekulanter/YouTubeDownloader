@@ -7,7 +7,7 @@ describe("parseSettings", () => {
       outputDir: "D:\\Stiahnuté\\české videá",
       mode: "audio",
       quality: "1080",
-      container: "mkv",
+      container: "mp4-h264",
       audioFormat: "opus",
       codec: "h264",
       subtitles: true,
