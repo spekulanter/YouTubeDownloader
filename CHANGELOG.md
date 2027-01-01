@@ -1,5 +1,13 @@
 # Zmeny
 
+## [0.1.6] 2027-01-01
+
+### Zmenené
+- Predvolený je tmavý režim. Kto si prepínačom zvolil svetlý, tomu ostane.
+
+### Bezpečnosť
+- Odkaz na YouTube už nemôže presmerovať sťahovanie na inú adresu mimo YouTube.
+
 ## [0.1.5] 2027-01-01
 
 ### Nové

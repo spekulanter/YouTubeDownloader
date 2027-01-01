@@ -1,15 +1,15 @@
-YouTube Downloader 0.1.5 pre Windows 11 (64-bit)
+YouTube Downloader 0.1.6 pre Windows 11 (64-bit)
 
 Odporucana moznost: instalacka
 1. Zatvor YouTube Downloader, ak ho mas otvoreny.
-2. Spusti subor YouTubeDownloader-0.1.5-setup.exe.
+2. Spusti subor YouTubeDownloader-0.1.6-setup.exe.
    Windows moze upozornit na neznameho vydavatela, lebo balik nema digitalny podpis:
    klikni na Dalsie informacie a Aj tak spustit.
 3. Dokonci instalaciu pre svojho pouzivatela. Starsiu verziu nahradi a historia zostane.
 4. Spusti YouTube Downloader z ponuky Start.
 
 Prenosna verzia bez instalacie
-1. Rozbal cely YouTubeDownloader-0.1.5-portable.zip.
+1. Rozbal cely YouTubeDownloader-0.1.6-portable.zip.
 2. Otvor rozbaleny priecinok YouTubeDownloader.
 3. Spusti YouTubeDownloader.exe. Priecinok tools musi zostat vedla aplikacie.
 
@@ -31,4 +31,4 @@ Windows WebView2 musi byt dostupny; instalacka ho moze doplnit.
 Nastroje, nastavenia a historia su v pouzivatelskych datach aplikacie.
 Ide o nezavislu aplikaciu, nie oficialny produkt YouTube ani Google.
 
-Na buduce upravy si zalohuj YouTubeDownloader-0.1.5-source.zip.
+Na buduce upravy si zalohuj YouTubeDownloader-0.1.6-source.zip.
