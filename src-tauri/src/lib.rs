@@ -278,6 +278,10 @@ fn validate_youtube_url(value: &str) -> Result<String, String> {
 /// the window never gets it.
 #[tauri::command]
 async fn copied_link() -> Option<String> {
+    // Windows has one clipboard for the whole program. Two threads that read it at once damage
+    // the memory and the app crashes, which happened when it was asked twice at the start.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _reading = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     link_in(&arboard::Clipboard::new().ok()?.get_text().ok()?)
 }
 
