@@ -23,13 +23,13 @@ import {
 import { backend } from "./api";
 import { CloseDialog } from "./components/CloseDialog";
 import { Queue } from "./components/Queue";
+import { TitleBar } from "./components/TitleBar";
 import { isUnfinished } from "./downloads";
 import { errorText, statusText } from "./labels";
 import { useSettings } from "./settings";
 import { useTheme } from "./theme";
 import { useDownloads } from "./useDownloads";
 import { isVideoLink } from "./youtube";
-import { version } from "../package.json";
 import type {
   AudioFormat,
   Codec,
@@ -168,166 +168,158 @@ function App() {
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="brand-mark"><Download size={20} /></div>
-        <div>
-          <div className="brand-title">
-            <h1>YouTube Downloader</h1>
-            <span className="version-badge" aria-label={`Verzia ${version}`}>v{version}</span>
-          </div>
-          <p>Video jednoducho. Kvalita bez kompromisov.</p>
-        </div>
-        <div className="header-actions">
-          <button className="icon-button theme-button" onClick={toggleTheme}
-            aria-label="Tmavý režim" aria-pressed={theme === "dark"}
-            title={theme === "dark" ? "Prepnúť na svetlý režim" : "Prepnúť na tmavý režim"}>
-            {theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}
-          </button>
-          <button className="icon-button" onClick={() => setAdvanced((v) => !v)} title="Rozšírené nastavenia" aria-label="Rozšírené nastavenia" aria-expanded={advanced}>
-            <Settings2 size={19} />
-          </button>
-        </div>
-      </header>
+      <TitleBar onError={setError}>
+        <button className="icon-button theme-button" onClick={toggleTheme}
+          aria-label="Tmavý režim" aria-pressed={theme === "dark"}
+          title={theme === "dark" ? "Prepnúť na svetlý režim" : "Prepnúť na tmavý režim"}>
+          {theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}
+        </button>
+        <button className="icon-button" onClick={() => setAdvanced((v) => !v)} title="Rozšírené nastavenia" aria-label="Rozšírené nastavenia" aria-expanded={advanced}>
+          <Settings2 size={19} />
+        </button>
+      </TitleBar>
 
-      <main>
-        {toolIssues.length > 0 && (
-          <div className="notice warning">
-            <AlertCircle size={18} />
-            <span>{tools?.ffmpeg.error || `Nedostupné nástroje: ${toolIssues.join(", ")}. Pozri README alebo spusti prípravu závislostí.`}</span>
-          </div>
-        )}
-        {error && <div className="notice error"><AlertCircle size={18} /><span>{error}</span><button onClick={() => setError("")}><X size={16} /></button></div>}
+      <div className="content">
+        <main>
+          {toolIssues.length > 0 && (
+            <div className="notice warning">
+              <AlertCircle size={18} />
+              <span>{tools?.ffmpeg.error || `Nedostupné nástroje: ${toolIssues.join(", ")}. Pozri README alebo spusti prípravu závislostí.`}</span>
+            </div>
+          )}
+          {error && <div className="notice error"><AlertCircle size={18} /><span>{error}</span><button onClick={() => setError("")}><X size={16} /></button></div>}
 
-        <section className="url-card">
-          <label htmlFor="video-url">Odkaz na YouTube video</label>
-          <div className="url-row">
-            <input
-              id="video-url"
-              value={url}
-              onChange={(e) => {
-                metadataGeneration.current += 1;
-                setMetadata(null);
-                setLoadingMetadata(false);
-                setError("");
-                setUrl(e.target.value);
-              }}
-              onFocus={(e) => e.target.select()}
-              placeholder="https://www.youtube.com/watch?v=…"
-              spellCheck={false}
-            />
-            <button className="secondary" onClick={fetchMetadata} disabled={!url.trim() || loadingMetadata}>
-              {loadingMetadata ? <LoaderCircle className="spin" size={18} /> : "Načítať"}
-            </button>
-          </div>
-        </section>
-
-        {advanced && (
-          <section className="advanced-panel">
-            <Select label="Cookies z prehliadača" value={cookies} onChange={(v) => changeSettings({ cookies: v as CookieBrowser })} options={[["none", "Nepoužiť"], ["edge", "Microsoft Edge"], ["chrome", "Google Chrome"], ["firefox", "Firefox"]]} />
-            <p>Použi vlastnú prihlásenú reláciu. Cookies spracuje priamo yt-dlp a aplikácia ich neukladá.</p>
-            <button className="text-button" onClick={updateYtDlp} disabled={updating || unfinished > 0 || !tools?.ytDlp.available}>
-              <RefreshCw className={updating ? "spin" : ""} size={15} /> Aktualizovať yt-dlp
-            </button>
-          </section>
-        )}
-
-        {loadingMetadata && (
-          <section className="video-card skeleton-card">
-            <div className="skeleton thumb" />
-            <div className="skeleton-lines"><i /><i /><i />
-              {previewAttempt && <span role="status">YouTube požiadavku odmietol, skúšam znova (pokus {previewAttempt})…</span>}
+          <section className="url-card">
+            <label htmlFor="video-url">Odkaz na YouTube video</label>
+            <div className="url-row">
+              <input
+                id="video-url"
+                value={url}
+                onChange={(e) => {
+                  metadataGeneration.current += 1;
+                  setMetadata(null);
+                  setLoadingMetadata(false);
+                  setError("");
+                  setUrl(e.target.value);
+                }}
+                onFocus={(e) => e.target.select()}
+                placeholder="https://www.youtube.com/watch?v=…"
+                spellCheck={false}
+              />
+              <button className="secondary" onClick={fetchMetadata} disabled={!url.trim() || loadingMetadata}>
+                {loadingMetadata ? <LoaderCircle className="spin" size={18} /> : "Načítať"}
+              </button>
             </div>
           </section>
-        )}
 
-        {metadata && !loadingMetadata && (
-          <>
-            <section className="video-card">
-              <div className="thumbnail-wrap">
-                {metadata.thumbnail ? <img src={metadata.thumbnail} alt="Náhľad videa" /> : <FileVideo2 size={42} />}
-                <span><Clock3 size={13} /> {formatDuration(metadata.duration)}</span>
-              </div>
-              <div className="video-copy">
-                <p className="eyebrow">{metadata.isLive ? "Živé vysielanie" : "Pripravené na stiahnutie"}</p>
-                <h2>{metadata.title}</h2>
-                <p>{metadata.uploader ?? "YouTube"}</p>
-              </div>
-            </section>
-
-            <section className="settings-card">
-              <div className="mode-switch" role="tablist">
-                <button className={mode === "video" ? "active" : ""} onClick={() => changeSettings({ mode: "video" })}><FileVideo2 size={17} /> Video</button>
-                <button className={mode === "audio" ? "active" : ""} onClick={() => changeSettings({ mode: "audio" })}><FileAudio size={17} /> Iba audio</button>
-              </div>
-
-              <div className="settings-grid">
-                {mode === "video" ? (
-                  <>
-                    <Select label="Kvalita" value={quality} onChange={(v) => changeSettings({ quality: v as Quality })} options={[
-                      ["auto", "Auto (odporúčané)"], ["best", "Najlepšia"], ["4320", "8K"], ["2160", "4K"],
-                      ["1440", "1440p"], ["1080", "1080p"], ["720", "720p"],
-                    ]} />
-                    <Select label="Kontajner" value={container} onChange={(v) => changeSettings({ container: v as VideoContainer })} options={[["mp4", "MP4"], ["mp4-h264", "MP4 kompatibilné"], ["mkv", "MKV"], ["webm", "WebM"]]} />
-                    {container === "mp4-h264" ? (
-                      <div className="select-field"><span>Video kodek</span><p>H.264 + AAC</p></div>
-                    ) : <Select label="Video kodek" value={codec} onChange={(v) => changeSettings({ codec: v as Codec })} options={[["auto", "Auto"], ["av1", "AV1"], ["vp9", "VP9"], ["h264", "H.264"]]} />}
-                  </>
-                ) : (
-                  <Select label="Audio formát" value={audioFormat} onChange={(v) => changeSettings({ audioFormat: v as AudioFormat })} options={[["mp3", "MP3"], ["m4a", "M4A"], ["opus", "Opus"]]} />
-                )}
-              </div>
-
-              {mode === "video" && container === "mp4-h264" && (
-                <p className="settings-hint">Prehrá ho aj televízor, iPhone, starší počítač či strihový program. YouTube ponúka H.264 zvyčajne najviac v 1080p, pri vyššej kvalite sa preto stiahne najlepšia dostupná.</p>
-              )}
-
-              <div className="option-row">
-                {mode === "video" && <Toggle checked={subtitles} onChange={(v) => changeSettings({ subtitles: v })} icon={<Subtitles size={18} />} label="Titulky" description="Stiahnuť a vložiť do súboru" />}
-                <Toggle checked={thumbnail} onChange={(v) => changeSettings({ thumbnail: v })} icon={<Image size={18} />} label="Thumbnail" description={(mode === "video" && container === "webm") || (mode === "audio" && audioFormat === "opus") ? "Uložiť náhľad vedľa súboru" : "Uložiť a vložiť náhľad"} />
-              </div>
-
-              {subtitles && mode === "video" && (
-                <div className="sub-options">
-                  <label>Jazyky <input value={subtitleLanguages} onChange={(e) => changeSettings({ subtitleLanguages: e.target.value })} placeholder="sk.*,en.*" /></label>
-                  <label className="check"><input type="checkbox" checked={autoSubtitles} onChange={(e) => changeSettings({ autoSubtitles: e.target.checked })} /> Aj automatické titulky</label>
-                </div>
-              )}
-
-              <div className="folder-row">
-                <div><span>Cieľový priečinok</span><strong>{outputDir || "Zatiaľ nevybraný"}</strong></div>
-                <button className="secondary" onClick={chooseFolder}><FolderOpen size={17} /> Vybrať</button>
-              </div>
-
-              <button className="primary download-button" onClick={startDownload} disabled={!outputDir}>
-                <Download size={19} /> {unfinished >= settings.parallel ? "Pridať do fronty" : mode === "video" ? "Stiahnuť video" : "Stiahnuť audio"}
+          {advanced && (
+            <section className="advanced-panel">
+              <Select label="Cookies z prehliadača" value={cookies} onChange={(v) => changeSettings({ cookies: v as CookieBrowser })} options={[["none", "Nepoužiť"], ["edge", "Microsoft Edge"], ["chrome", "Google Chrome"], ["firefox", "Firefox"]]} />
+              <p>Použi vlastnú prihlásenú reláciu. Cookies spracuje priamo yt-dlp a aplikácia ich neukladá.</p>
+              <button className="text-button" onClick={updateYtDlp} disabled={updating || unfinished > 0 || !tools?.ytDlp.available}>
+                <RefreshCw className={updating ? "spin" : ""} size={15} /> Aktualizovať yt-dlp
               </button>
             </section>
-          </>
-        )}
+          )}
 
-        <Queue jobs={jobs} parallel={settings.parallel} onParallel={(parallel) => changeSettings({ parallel })}
-          onCancel={cancel} onRetry={retry} onShow={showDownload} onHideFinished={hideFinished} />
+          {loadingMetadata && (
+            <section className="video-card skeleton-card">
+              <div className="skeleton thumb" />
+              <div className="skeleton-lines"><i /><i /><i />
+                {previewAttempt && <span role="status">YouTube požiadavku odmietol, skúšam znova (pokus {previewAttempt})…</span>}
+              </div>
+            </section>
+          )}
 
-        <section className="history-card">
-          <div className="section-title"><div><History size={19} /><h2>História</h2></div>
-            <div>
-              {interrupted > 0 && <button className="text-button" onClick={retryInterrupted}><RotateCcw size={14} /> Pokračovať v prerušených ({interrupted})</button>}
-              {history.length > 0 && <button className="quiet-button" onClick={clearHistory}>Vymazať</button>}
+          {metadata && !loadingMetadata && (
+            <>
+              <section className="video-card">
+                <div className="thumbnail-wrap">
+                  {metadata.thumbnail ? <img src={metadata.thumbnail} alt="Náhľad videa" /> : <FileVideo2 size={42} />}
+                  <span><Clock3 size={13} /> {formatDuration(metadata.duration)}</span>
+                </div>
+                <div className="video-copy">
+                  <p className="eyebrow">{metadata.isLive ? "Živé vysielanie" : "Pripravené na stiahnutie"}</p>
+                  <h2>{metadata.title}</h2>
+                  <p>{metadata.uploader ?? "YouTube"}</p>
+                </div>
+              </section>
+
+              <section className="settings-card">
+                <div className="mode-switch" role="tablist">
+                  <button className={mode === "video" ? "active" : ""} onClick={() => changeSettings({ mode: "video" })}><FileVideo2 size={17} /> Video</button>
+                  <button className={mode === "audio" ? "active" : ""} onClick={() => changeSettings({ mode: "audio" })}><FileAudio size={17} /> Iba audio</button>
+                </div>
+
+                <div className="settings-grid">
+                  {mode === "video" ? (
+                    <>
+                      <Select label="Kvalita" value={quality} onChange={(v) => changeSettings({ quality: v as Quality })} options={[
+                        ["auto", "Auto (odporúčané)"], ["best", "Najlepšia"], ["4320", "8K"], ["2160", "4K"],
+                        ["1440", "1440p"], ["1080", "1080p"], ["720", "720p"],
+                      ]} />
+                      <Select label="Kontajner" value={container} onChange={(v) => changeSettings({ container: v as VideoContainer })} options={[["mp4", "MP4"], ["mp4-h264", "MP4 kompatibilné"], ["mkv", "MKV"], ["webm", "WebM"]]} />
+                      {container === "mp4-h264" ? (
+                        <div className="select-field"><span>Video kodek</span><p>H.264 + AAC</p></div>
+                      ) : <Select label="Video kodek" value={codec} onChange={(v) => changeSettings({ codec: v as Codec })} options={[["auto", "Auto"], ["av1", "AV1"], ["vp9", "VP9"], ["h264", "H.264"]]} />}
+                    </>
+                  ) : (
+                    <Select label="Audio formát" value={audioFormat} onChange={(v) => changeSettings({ audioFormat: v as AudioFormat })} options={[["mp3", "MP3"], ["m4a", "M4A"], ["opus", "Opus"]]} />
+                  )}
+                </div>
+
+                {mode === "video" && container === "mp4-h264" && (
+                  <p className="settings-hint">Prehrá ho aj televízor, iPhone, starší počítač či strihový program. YouTube ponúka H.264 zvyčajne najviac v 1080p, pri vyššej kvalite sa preto stiahne najlepšia dostupná.</p>
+                )}
+
+                <div className="option-row">
+                  {mode === "video" && <Toggle checked={subtitles} onChange={(v) => changeSettings({ subtitles: v })} icon={<Subtitles size={18} />} label="Titulky" description="Stiahnuť a vložiť do súboru" />}
+                  <Toggle checked={thumbnail} onChange={(v) => changeSettings({ thumbnail: v })} icon={<Image size={18} />} label="Thumbnail" description={(mode === "video" && container === "webm") || (mode === "audio" && audioFormat === "opus") ? "Uložiť náhľad vedľa súboru" : "Uložiť a vložiť náhľad"} />
+                </div>
+
+                {subtitles && mode === "video" && (
+                  <div className="sub-options">
+                    <label>Jazyky <input value={subtitleLanguages} onChange={(e) => changeSettings({ subtitleLanguages: e.target.value })} placeholder="sk.*,en.*" /></label>
+                    <label className="check"><input type="checkbox" checked={autoSubtitles} onChange={(e) => changeSettings({ autoSubtitles: e.target.checked })} /> Aj automatické titulky</label>
+                  </div>
+                )}
+
+                <div className="folder-row">
+                  <div><span>Cieľový priečinok</span><strong>{outputDir || "Zatiaľ nevybraný"}</strong></div>
+                  <button className="secondary" onClick={chooseFolder}><FolderOpen size={17} /> Vybrať</button>
+                </div>
+
+                <button className="primary download-button" onClick={startDownload} disabled={!outputDir}>
+                  <Download size={19} /> {unfinished >= settings.parallel ? "Pridať do fronty" : mode === "video" ? "Stiahnuť video" : "Stiahnuť audio"}
+                </button>
+              </section>
+            </>
+          )}
+
+          <Queue jobs={jobs} parallel={settings.parallel} onParallel={(parallel) => changeSettings({ parallel })}
+            onCancel={cancel} onRetry={retry} onShow={showDownload} onHideFinished={hideFinished} />
+
+          <section className="history-card">
+            <div className="section-title"><div><History size={19} /><h2>História</h2></div>
+              <div>
+                {interrupted > 0 && <button className="text-button" onClick={retryInterrupted}><RotateCcw size={14} /> Pokračovať v prerušených ({interrupted})</button>}
+                {history.length > 0 && <button className="quiet-button" onClick={clearHistory}>Vymazať</button>}
+              </div>
             </div>
-          </div>
-          {history.length === 0 ? <p className="empty">{jobs.length === 0 ? "Stiahnuté videá sa zobrazia tu." : "Staršie sťahovania sa zobrazia tu."}</p> : history.slice(0, 8).map((item) => (
-            <article className="history-item" key={item.id}>
-              {item.thumbnail ? <img src={item.thumbnail} alt="" /> : <div className="history-placeholder"><FileVideo2 size={18} /></div>}
-              <div><strong>{item.title}</strong><span title={item.status === "failed" ? errorText(item) : undefined}>{new Date(item.createdAt).toLocaleString("sk-SK")}{item.status !== "completed" && ` · ${statusText(item)}`}</span></div>
-              <span className={`status-dot ${item.status}`} title={statusText(item)} />
-              {item.status !== "completed" && item.request ? <button className="icon-button small" onClick={() => retry(item.id)} title="Skúsiť znova"><RotateCcw size={15} /></button> : <i />}
-              <button className="icon-button small" onClick={() => showDownload(item)} title={item.filePath ? "Ukázať súbor v priečinku" : "Otvoriť priečinok"}><FolderOpen size={15} /></button>
-            </article>
-          ))}
-        </section>
-      </main>
+            {history.length === 0 ? <p className="empty">{jobs.length === 0 ? "Stiahnuté videá sa zobrazia tu." : "Staršie sťahovania sa zobrazia tu."}</p> : history.slice(0, 8).map((item) => (
+              <article className="history-item" key={item.id}>
+                {item.thumbnail ? <img src={item.thumbnail} alt="" /> : <div className="history-placeholder"><FileVideo2 size={18} /></div>}
+                <div><strong>{item.title}</strong><span title={item.status === "failed" ? errorText(item) : undefined}>{new Date(item.createdAt).toLocaleString("sk-SK")}{item.status !== "completed" && ` · ${statusText(item)}`}</span></div>
+                <span className={`status-dot ${item.status}`} title={statusText(item)} />
+                {item.status !== "completed" && item.request ? <button className="icon-button small" onClick={() => retry(item.id)} title="Skúsiť znova"><RotateCcw size={15} /></button> : <i />}
+                <button className="icon-button small" onClick={() => showDownload(item)} title={item.filePath ? "Ukázať súbor v priečinku" : "Otvoriť priečinok"}><FolderOpen size={15} /></button>
+              </article>
+            ))}
+          </section>
+        </main>
+        <footer>YouTube Downloader je nezávislá aplikácia používajúca yt-dlp a FFmpeg, bez prepojenia na YouTube. Sťahuj iba obsah, na ktorý máš právo.</footer>
+      </div>
       <CloseDialog jobs={jobs} onError={setError} />
-      <footer>YouTube Downloader je nezávislá aplikácia používajúca yt-dlp a FFmpeg, bez prepojenia na YouTube. Sťahuj iba obsah, na ktorý máš právo.</footer>
     </div>
   );
 }
