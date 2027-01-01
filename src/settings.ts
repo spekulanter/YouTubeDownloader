@@ -21,6 +21,10 @@ export interface Settings {
   checkUpdates: boolean;
   /** Tell about finished downloads while another window is in front. */
   notifications: boolean;
+  /** Offer a YouTube link that was copied elsewhere. */
+  offerCopied: boolean;
+  /** Update yt-dlp by itself once a day. */
+  updateYtDlp: boolean;
 }
 
 export const defaultSettings: Settings = {
@@ -38,6 +42,8 @@ export const defaultSettings: Settings = {
   parallel: 2,
   checkUpdates: true,
   notifications: true,
+  offerCopied: true,
+  updateYtDlp: true,
 };
 
 const isBoolean = (value: unknown) => typeof value === "boolean";
@@ -60,6 +66,8 @@ const isValid: Record<keyof Settings, (value: unknown) => boolean> = {
   parallel: (value) => value === 1 || value === 2 || value === 3,
   checkUpdates: isBoolean,
   notifications: isBoolean,
+  offerCopied: isBoolean,
+  updateYtDlp: isBoolean,
 };
 
 /** Every value is checked on its own: one bad value does not lose the others. */

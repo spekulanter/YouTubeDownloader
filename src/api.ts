@@ -11,6 +11,8 @@ export const backend = {
   /** False when the file is gone and only its folder was opened. */
   revealFile: (path: string, folder: string) => invoke<boolean>("reveal_file", { path, folder }),
   updateYtDlp: () => invoke<string>("update_yt_dlp"),
+  /** Only a YouTube link, never anything else from the clipboard. */
+  copiedLink: () => invoke<string | null>("copied_link"),
   /** Shown only while another window is in front. */
   notify: (title: string, text: string) => invoke<void>("notify", { title, text }),
   checkUpdate: () => invoke<UpdateInfo>("check_update"),

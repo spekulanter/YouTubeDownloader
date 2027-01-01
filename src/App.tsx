@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   AlertCircle,
   ChevronDown,
+  ClipboardPaste,
   Clock3,
   Download,
   FileAudio,
@@ -21,14 +22,17 @@ import {
   X,
 } from "lucide-react";
 import { backend } from "./api";
+import { CheckRow } from "./components/CheckRow";
 import { CloseDialog } from "./components/CloseDialog";
 import { Queue } from "./components/Queue";
 import { TitleBar } from "./components/TitleBar";
 import { UpdateCard, UpdateSettings } from "./components/Update";
+import { isUpdateDue, planUpdate } from "./daily";
 import { isUnfinished } from "./downloads";
 import { errorText, statusText } from "./labels";
 import { useSettings } from "./settings";
 import { useTheme } from "./theme";
+import { useCopiedLink } from "./useCopiedLink";
 import { useDownloads } from "./useDownloads";
 import { useNews } from "./useNews";
 import { useUpdate } from "./useUpdate";
@@ -69,6 +73,8 @@ function App() {
   const [updating, setUpdating] = useState(false);
   const metadataGeneration = useRef(0);
   const update = useUpdate(settings.checkUpdates);
+  const copied = useCopiedLink(url, settings.offerCopied);
+  const started = useRef(false);
 
   const { jobs, add, cancel, retry, retryInterrupted, hideFinished, clearHistory } = useDownloads(settings.parallel, setError);
   useNews(jobs, settings.notifications);
@@ -77,11 +83,20 @@ function App() {
   const interrupted = history.filter((job) => job.status === "interrupted" && job.request).length;
 
   useEffect(() => {
-    backend.getToolStatus().then(setTools).catch((e) => setError(String(e)));
+    if (!started.current) {
+      started.current = true;
+      backend.getToolStatus().then((status) => {
+        setTools(status);
+        // Only after the versions are known: both would use yt-dlp at the same time.
+        if (settings.updateYtDlp && status.ytDlp.available && isUpdateDue()) void updateYtDlp(true);
+      }).catch((e) => setError(String(e)));
+    }
     const stop = listen<string>("preview-attempt", ({ payload }) => setPreviewAttempt(payload));
     return () => {
       stop.then((unlisten) => unlisten()).catch(() => undefined);
     };
+    // What is set at the start decides about the update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -101,6 +116,14 @@ function App() {
       !tools.deno.available && "Deno",
     ].filter(Boolean) as string[];
   }, [tools]);
+
+  function changeUrl(value: string) {
+    metadataGeneration.current += 1;
+    setMetadata(null);
+    setLoadingMetadata(false);
+    setError("");
+    setUrl(value);
+  }
 
   async function fetchMetadata() {
     if (!url.trim()) return;
@@ -158,14 +181,17 @@ function App() {
     }
   }
 
-  async function updateYtDlp() {
+  /** `quiet` is the daily one, whose trouble is not worth an error: the old version still works. */
+  async function updateYtDlp(quiet = false) {
     setUpdating(true);
-    setError("");
+    if (!quiet) setError("");
     try {
       await backend.updateYtDlp();
+      planUpdate(true);
       setTools(await backend.getToolStatus());
     } catch (e) {
-      setError(String(e));
+      if (quiet) planUpdate(false);
+      else setError(String(e));
     } finally {
       setUpdating(false);
     }
@@ -201,13 +227,7 @@ function App() {
               <input
                 id="video-url"
                 value={url}
-                onChange={(e) => {
-                  metadataGeneration.current += 1;
-                  setMetadata(null);
-                  setLoadingMetadata(false);
-                  setError("");
-                  setUrl(e.target.value);
-                }}
+                onChange={(e) => changeUrl(e.target.value)}
                 onFocus={(e) => e.target.select()}
                 placeholder="https://www.youtube.com/watch?v=…"
                 spellCheck={false}
@@ -216,21 +236,30 @@ function App() {
                 {loadingMetadata ? <LoaderCircle className="spin" size={18} /> : "Načítať"}
               </button>
             </div>
+            {copied.link && (
+              <div className="copied-link">
+                <button onClick={() => changeUrl(copied.link)} title="Vložiť odkaz zo schránky">
+                  <ClipboardPaste size={15} /> <b>Vložiť skopírovaný odkaz</b> <span>{copied.link.replace("https://", "")}</span>
+                </button>
+                <button onClick={copied.dismiss} title="Neponúkať tento odkaz" aria-label="Neponúkať tento odkaz"><X size={15} /></button>
+              </div>
+            )}
           </section>
 
           {advanced && (
             <section className="advanced-panel">
               <Select label="Cookies z prehliadača" value={cookies} onChange={(v) => changeSettings({ cookies: v as CookieBrowser })} options={[["none", "Nepoužiť"], ["edge", "Microsoft Edge"], ["chrome", "Google Chrome"], ["firefox", "Firefox"]]} />
               <p>Použi vlastnú prihlásenú reláciu. Cookies spracuje priamo yt-dlp a aplikácia ich neukladá.</p>
-              <button className="text-button" onClick={updateYtDlp} disabled={updating || unfinished > 0 || !tools?.ytDlp.available}>
-                <RefreshCw className={updating ? "spin" : ""} size={15} /> Aktualizovať yt-dlp
-              </button>
-              <div className="panel-row">
-                <label className="check">
-                  <input type="checkbox" checked={settings.notifications} onChange={(e) => changeSettings({ notifications: e.target.checked })} />
-                  <span>Oznámiť, keď sa sťahovanie dokončí alebo zlyhá<small>Oznámenie Windows sa ukáže, len keď máš v popredí iné okno. Kliknutím naň sa vrátiš do appky.</small></span>
-                </label>
-              </div>
+              <CheckRow label="Aktualizovať yt-dlp raz denne pri spustení" hint={`${tools?.ytDlp.version ? `Máš verziu ${tools.ytDlp.version}. ` : ""}Keď YouTube niečo zmení, staršia verzia prestane sťahovať.`}
+                checked={settings.updateYtDlp} onChange={(on) => changeSettings({ updateYtDlp: on })}>
+                <button className="text-button" onClick={() => void updateYtDlp()} disabled={updating || unfinished > 0 || !tools?.ytDlp.available}>
+                  <RefreshCw className={updating ? "spin" : ""} size={15} /> {updating ? "Aktualizujem yt-dlp…" : "Aktualizovať teraz"}
+                </button>
+              </CheckRow>
+              <CheckRow label="Ponúknuť skopírovaný odkaz" hint="Keď sa vrátiš do appky, pozrie sa, či je v schránke odkaz na YouTube. Nič iné zo schránky nečíta ani neukladá."
+                checked={settings.offerCopied} onChange={(on) => changeSettings({ offerCopied: on })} />
+              <CheckRow label="Oznámiť, keď sa sťahovanie dokončí alebo zlyhá" hint="Oznámenie Windows sa ukáže, len keď máš v popredí iné okno. Kliknutím naň sa vrátiš do appky."
+                checked={settings.notifications} onChange={(on) => changeSettings({ notifications: on })} />
               <UpdateSettings update={update} atStart={settings.checkUpdates} onAtStart={(checkUpdates) => changeSettings({ checkUpdates })} />
             </section>
           )}
@@ -239,6 +268,7 @@ function App() {
             <section className="video-card skeleton-card">
               <div className="skeleton thumb" />
               <div className="skeleton-lines"><i /><i /><i />
+                {updating && <span role="status">Aktualizujem yt-dlp, náhľad sa načíta hneď potom…</span>}
                 {previewAttempt && <span role="status">YouTube požiadavku odmietol, skúšam znova (pokus {previewAttempt})…</span>}
               </div>
             </section>

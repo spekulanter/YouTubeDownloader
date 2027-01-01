@@ -11,6 +11,8 @@
 - „Ukázať súbor“ otvorí Prieskumník s označeným súborom.
 - Vlastná horná lišta vo farbe appky, v svetlom aj tmavom režime.
 - Appka upozorní na novú verziu a sama sa aktualizuje.
+- Keď skopíruješ odkaz na YouTube a prejdeš do appky, ponúkne ti ho vložiť.
+- yt-dlp sa raz denne aktualizuje sám. Dá sa to vypnúť.
 - Oznámenie Windows, keď sa sťahovanie dokončí alebo zlyhá, a priebeh na ikone v paneli úloh. Oznámenia sa dajú vypnúť.
 
 ### Opravené

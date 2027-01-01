@@ -253,6 +253,18 @@ fn validate_youtube_url(value: &str) -> Result<String, String> {
     Ok(parsed.to_string())
 }
 
+/// The YouTube link in the clipboard, if that is all it holds. Anything else stays here and
+/// the window never gets it.
+#[tauri::command]
+async fn copied_link() -> Option<String> {
+    link_in(&arboard::Clipboard::new().ok()?.get_text().ok()?)
+}
+
+fn link_in(text: &str) -> Option<String> {
+    let text = text.trim();
+    (text.len() <= 500 && !text.contains(char::is_whitespace)).then(|| validate_youtube_url(text).ok()).flatten()
+}
+
 fn validate_choice(value: &str, allowed: &[&str], label: &str) -> Result<(), String> {
     if allowed.contains(&value) {
         Ok(())
@@ -844,7 +856,9 @@ async fn replace_yt_dlp(app: &AppHandle) -> Result<String, String> {
     let output = hidden_command(path).args(["--no-config", "--encoding", "utf-8", "--update-to", "stable"]).stdin(Stdio::null()).output().await.map_err(|e| format!("Aktualizácia sa nedá spustiť: {e}"))?;
     *app.state::<KnownTools>().0.lock().await = None;
     let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-    if output.status.success() { Ok(text.trim().to_string()) } else { Err(format!("Aktualizácia zlyhala: {}", last_meaningful_line(&text))) }
+    if output.status.success() { Ok(text.trim().to_string()) }
+    else if text.contains("rate limit exceeded") { Err(update::LIMITED.into()) }
+    else { Err(format!("Aktualizácia zlyhala: {}", last_meaningful_line(&text))) }
 }
 
 /// What went wrong, told by the error itself. yt-dlp also prints warnings, and a common one
@@ -939,6 +953,7 @@ pub fn run() {
             open_folder,
             reveal_file,
             update_yt_dlp,
+            copied_link,
             notify::notify,
             update::check_update,
             update::install_update,
@@ -1077,6 +1092,15 @@ mod tests {
         assert!(args.contains(&"--embed-thumbnail".into()));
         assert!(validate_request(&options).is_ok());
         assert_eq!(classify_error("ERROR: [youtube] x: Requested format is not available. Use --list-formats"), "no_format");
+    }
+
+    #[test]
+    fn only_a_youtube_link_leaves_the_clipboard() {
+        assert_eq!(link_in(" https://youtu.be/aqz-KE-bpKQ?si=x\r\n").as_deref(), Some("https://youtu.be/aqz-KE-bpKQ?si=x"));
+        let long = format!("https://youtu.be/{}", "a".repeat(600));
+        for other in ["", "heslo123", "https://example.test/", "http://youtu.be/a", "pozri https://youtu.be/a", "https://youtu.be/a https://youtu.be/b", &long] {
+            assert_eq!(link_in(other), None, "{other}");
+        }
     }
 
     #[test]

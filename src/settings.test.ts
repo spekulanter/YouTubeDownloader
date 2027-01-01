@@ -18,6 +18,8 @@ describe("parseSettings", () => {
       parallel: 3,
       checkUpdates: false,
       notifications: false,
+      offerCopied: false,
+      updateYtDlp: false,
     };
     expect(parseSettings(JSON.stringify(saved))).toEqual(saved);
   });

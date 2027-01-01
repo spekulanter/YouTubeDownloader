@@ -28,6 +28,8 @@ const MOST_BYTES: u64 = 600 << 20;
 const MOST_NOTES: usize = 6_000;
 
 const UNREACHABLE: &str = "GitHub sa neozýva. Skontroluj internet a skús to znova.";
+/// GitHub answers only so many questions from one address in an hour.
+pub const LIMITED: &str = "GitHub teraz neodpovedá, lebo z tvojej siete prišlo priveľa otázok. Skús to o hodinu.";
 const BROKEN: &str = "Sťahovanie novej verzie sa prerušilo. Skús to znova.";
 const DAMAGED: &str = "Stiahnutý inštalátor je poškodený, preto som ho zahodil. Skús to znova.";
 const NO_ROOM: &str = "Novú verziu sa nepodarilo uložiť. Skontroluj voľné miesto na disku.";
@@ -135,6 +137,9 @@ impl Origin {
             .map_err(|_| UNREACHABLE)?;
         if answer.status().as_u16() == 404 {
             return Ok(None); // nothing was released yet
+        }
+        if matches!(answer.status().as_u16(), 403 | 429) {
+            return Err(LIMITED.into());
         }
         if !answer.status().is_success() {
             return Err(UNREACHABLE.into());
@@ -396,6 +401,7 @@ mod tests {
     async fn nothing_released_is_no_trouble_but_silence_is() {
         assert_eq!(serve(|_| Vec::new()).look("0.2.0").await, Ok(None));
         assert_eq!(serve(|_| vec![("/latest".into(), 500, Vec::new())]).look("0.2.0").await, Err(UNREACHABLE.into()));
+        assert_eq!(serve(|_| vec![("/latest".into(), 403, Vec::new())]).look("0.2.0").await, Err(LIMITED.into()));
         assert_eq!(origin("http://127.0.0.1:1").look("0.2.0").await, Err(UNREACHABLE.into()));
         let newest = serve(|address| vec![("/latest".into(), 200, told(address, "0.3.0", ""))]);
         assert_eq!(newest.look("0.2.0").await.unwrap().unwrap().version, "0.3.0");

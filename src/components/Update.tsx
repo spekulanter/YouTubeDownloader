@@ -3,6 +3,7 @@ import { ExternalLink, LoaderCircle, RefreshCw, Sparkles, X } from "lucide-react
 import { version } from "../../package.json";
 import { noteLines } from "../notes";
 import type { Update } from "../useUpdate";
+import { CheckRow } from "./CheckRow";
 
 const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
 
@@ -64,17 +65,12 @@ export function UpdateSettings({ update, atStart, onAtStart }: { update: Update;
   const [asked, setAsked] = useState(false);
   const answer = info?.newer ? `Vyšla verzia ${info.newer.version}, pozri hore.` : "Máš najnovšiu verziu.";
   return (
-    <div className="panel-row">
-      <label className="check">
-        <input type="checkbox" checked={atStart} onChange={(e) => onAtStart(e.target.checked)} />
-        <span>Hľadať novú verziu appky pri spustení<small>Máš verziu {version}. Appka sa len spýta GitHubu na poslednú verziu, nič o tebe neposiela.</small></span>
-      </label>
-      <div>
-        {asked && !checking && <span role="status" className={trouble ? "failure-detail" : ""}>{trouble || answer}</span>}
-        <button className="text-button" disabled={checking || done !== null} onClick={() => void update.check().then(() => setAsked(true))}>
-          {checking ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Skontrolovať teraz
-        </button>
-      </div>
-    </div>
+    <CheckRow label="Hľadať novú verziu appky pri spustení" hint={`Máš verziu ${version}. Appka sa len spýta GitHubu na poslednú verziu, nič o tebe neposiela.`}
+      checked={atStart} onChange={onAtStart}>
+      {asked && !checking && <span role="status" className={trouble ? "failure-detail" : ""}>{trouble || answer}</span>}
+      <button className="text-button" disabled={checking || done !== null} onClick={() => void update.check().then(() => setAsked(true))}>
+        {checking ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />} Skontrolovať teraz
+      </button>
+    </CheckRow>
   );
 }
