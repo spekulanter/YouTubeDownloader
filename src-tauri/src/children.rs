@@ -141,7 +141,9 @@ mod imp {
     /// End yt-dlp together with everything it started, such as FFmpeg.
     pub async fn end_tree(pid: u32) -> Result<(), String> {
         match signal(pid, libc::SIGTERM) {
-            Err(e) if e.raw_os_error() == Some(libc::ESRCH) => return Ok(()), // ended already
+            // Ended already. macOS says "not permitted" as long as somebody in the group has
+            // ended and nobody has asked how; all in it are ours, so it cannot mean more.
+            Err(e) if matches!(e.raw_os_error(), Some(libc::ESRCH | libc::EPERM)) => return Ok(()),
             Err(e) => return Err(format!("Proces sa nepodarilo ukončiť: {e}")),
             Ok(()) => {}
         }
