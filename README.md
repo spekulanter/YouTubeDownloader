@@ -75,6 +75,8 @@ The tool-preparation script downloads for Windows:
 
 On a Mac (Apple Silicon, in PowerShell 7) or with `-Platform macos` it takes `yt-dlp_macos` and the Deno build for Apple Silicon from the same releases, and a fixed signed FFmpeg build from ffmpeg.martin-riedl.de, whose SHA-256 is written in the script.
 
+There, `npm run tauri:build` in the Terminal makes the disk image, `bash scripts/export-mac.sh` copies it to `outputs` under its final name, and the `CI` workflow does the same for every push and tries the app with `scripts/try-mac.sh`. The image is signed only ad hoc, not by an Apple developer account.
+
 Downloaded executables are build inputs and are ignored by Git.
 
 For development with tools already installed, skip the download and set optional full-path overrides:
@@ -94,15 +96,15 @@ npm run tauri:dev
 
 The result is written to:
 
-- `src-tauri\target\release\bundle\nsis\YouTube Downloader_0.1.6_x64-setup.exe`
-- `src-tauri\target\release\bundle\msi\YouTube Downloader_0.1.6_x64_en-US.msi`
+- `src-tauri\target\release\bundle\nsis\YouTube Downloader_0.2.0_x64-setup.exe`
+- `src-tauri\target\release\bundle\msi\YouTube Downloader_0.2.0_x64_en-US.msi`
 
 Run `scripts\export-release.ps1` to collect everything in `outputs`, under the names a release uses:
 
-- `YouTubeDownloader-0.1.6-setup.exe` and its `.sha256`
-- `YouTubeDownloader-0.1.6.msi`
-- `YouTubeDownloader-0.1.6-portable.zip`
-- `YouTubeDownloader-0.1.6-source.zip`
+- `YouTubeDownloader-0.2.0-setup.exe` and its `.sha256`
+- `YouTubeDownloader-0.2.0.msi`
+- `YouTubeDownloader-0.2.0-portable.zip`
+- `YouTubeDownloader-0.2.0-source.zip`
 
 Extract the entire portable ZIP and launch `YouTubeDownloader.exe`, keeping its `tools` folder alongside it. Local history and managed tools still use the user's application-data area.
 
@@ -115,7 +117,7 @@ MSI creation requires the Windows VBSCRIPT optional feature. If it is disabled, 
 ## Publishing a version
 
 1. Set the version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`, and write its section in `CHANGELOG.md`.
-2. Push a tag such as `v0.1.6`. The `Windows release` workflow checks that the versions agree, runs the tests, builds the installers, installs and updates the app on a clean machine, and publishes the release with the section from the changelog.
+2. Push a tag such as `v0.2.0`. The `Windows release` workflow checks that the versions agree, runs the tests, builds the installers, installs and updates the app on a clean machine, and publishes the release with the section from the changelog.
 
 A manual run of the workflow does everything except publishing. Every installed copy then offers the new version by itself, so a tag reaches all users. Write `(skúšobná)` after the date in the changelog to publish a pre-release, which is never offered.
 
