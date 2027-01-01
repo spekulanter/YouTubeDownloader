@@ -77,6 +77,16 @@ On a Mac (Apple Silicon, in PowerShell 7) or with `-Platform macos` it takes `yt
 
 There, `npm run tauri:build` in the Terminal makes the disk image, `bash scripts/export-mac.sh` copies it to `outputs` under its final name, and the `CI` workflow does the same for every push and tries the app with `scripts/try-mac.sh`. The image is signed only ad hoc, not by an Apple developer account.
 
+### First start on a Mac
+
+Apple has not checked the app, so macOS refuses to open it the first time:
+
+1. Open the `.dmg` and drag YouTube Downloader to Applications.
+2. Open it from Applications and close the warning.
+3. In System Settings, Privacy & Security, scroll down to the message about YouTube Downloader, choose Open Anyway and confirm with the password or Touch ID.
+
+macOS asks this once for every new version.
+
 Downloaded executables are build inputs and are ignored by Git.
 
 For development with tools already installed, skip the download and set optional full-path overrides:
