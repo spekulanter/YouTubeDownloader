@@ -48,7 +48,7 @@ export interface ToolInfo {
 }
 
 export interface UpdateInfo {
-  /** This copy can be replaced by the installer. A portable one or one from the MSI cannot. */
+  /** This copy can be replaced by the installer. A portable one, one from the MSI or one on a Mac cannot. */
   installed: boolean;
   newer?: { version: string; notes: string; bytes: number } | null;
 }

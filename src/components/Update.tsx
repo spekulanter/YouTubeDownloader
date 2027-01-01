@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ExternalLink, LoaderCircle, RefreshCw, Sparkles, X } from "lucide-react";
 import { version } from "../../package.json";
 import { noteLines } from "../notes";
+import { isMac } from "../platform";
 import type { Update } from "../useUpdate";
 import { CheckRow } from "./CheckRow";
 
@@ -35,7 +36,9 @@ export function UpdateCard({ update, downloading }: { update: Update; downloadin
       ) : (
         <p>
           {!info.installed
-            ? "Táto kópia nie je z inštalátora, preto si novú verziu stiahni zo stránky vydania."
+            ? isMac
+              ? "Stiahni si zo stránky vydania súbor .dmg, zavri appku a presuň novú do priečinka Aplikácie. História aj nastavenia ostanú."
+              : "Táto kópia nie je z inštalátora, preto si novú verziu stiahni zo stránky vydania."
             : downloading
               ? "Aktualizovať sa dá, keď sa dokončí sťahovanie videí."
               : "Appka ju stiahne, nainštaluje a otvorí sa znova. História aj nastavenia ostanú."}

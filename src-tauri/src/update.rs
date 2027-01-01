@@ -6,6 +6,9 @@
 //! of flats can share one. The installer comes from the releases
 //! of this project only and has to match the `.sha256` file published beside it. That finds
 //! a damaged download; it does not protect from a release that was itself forged.
+//!
+//! On macOS the app only tells about the new version and opens its page: a copy that is not
+//! signed by Apple has to be allowed by the person again anyway.
 
 use std::{
     fs,
@@ -55,7 +58,8 @@ struct Release {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
-    /// This copy can be replaced by the installer. A portable one or one from the MSI cannot.
+    /// This copy can be replaced by the installer. A portable one, one from the MSI or one on
+    /// macOS cannot.
     installed: bool,
     newer: Option<NewVersion>,
 }
@@ -124,11 +128,11 @@ impl Origin {
         }
     }
 
-    /// What is known about a version. None when it has no installer, such as 0.1.4, whose
-    /// files had other names and no sum.
+    /// What is known about a version. None when it has nothing for this system, or when it is
+    /// as old as 0.1.4, whose files had other names and no sum.
     async fn release(&self, version: &str) -> Result<Option<Release>, String> {
         let http = self.http()?;
-        let file = format!("YouTubeDownloader-{version}-setup.exe");
+        let file = package(version);
         let url = format!("{}v{version}/{file}", self.files);
         let sum_url = format!("{url}.sha256");
         let changes = format!("{}v{version}/CHANGELOG.md", self.sources);
@@ -183,6 +187,12 @@ impl Origin {
         }
         Ok(installer)
     }
+}
+
+/// The file of a release that is meant for this system.
+fn package(version: &str) -> String {
+    let end = if cfg!(target_os = "macos") { "macos-arm64.dmg" } else { "setup.exe" };
+    format!("YouTubeDownloader-{version}-{end}")
 }
 
 fn client(onward: Policy) -> Result<reqwest::Client, String> {
@@ -253,8 +263,11 @@ fn trial() -> Option<String> {
     (cfg!(debug_assertions) && place.starts_with("http://127.0.0.1:")).then_some(place)
 }
 
-/// The NSIS installer leaves its uninstaller beside the app.
+/// The NSIS installer leaves its uninstaller beside the app. There is none on macOS.
 pub fn is_installed() -> bool {
+    if cfg!(not(windows)) {
+        return false;
+    }
     let beside = || Some(std::env::current_exe().ok()?.parent()?.join("uninstall.exe").is_file());
     trial().is_some() || beside().unwrap_or(false)
 }
@@ -366,7 +379,7 @@ mod tests {
 
     /// The pages of a release with everything it needs.
     fn released(address: &str, version: &str) -> Vec<(String, u16, Vec<u8>)> {
-        let setup = format!("/files/v{version}/YouTubeDownloader-{version}-setup.exe");
+        let setup = format!("/files/v{version}/{}", package(version));
         let sum = format!("{}  setup\n", hex(&Sha256::digest(b"installer")));
         vec![
             ("/latest".into(), 302, format!("{address}/releases/tag/v{version}").into_bytes()),
@@ -394,7 +407,7 @@ mod tests {
         assert_eq!(newest.look("0.3.0").await, Ok(None));
         assert_eq!(newest.look("0.4.0").await, Ok(None));
         // The notes are not worth an error, the installer and its sum are needed.
-        for (missing, fine) in [("CHANGELOG.md", true), ("setup.exe", false), (".sha256", false)] {
+        for (missing, fine) in [("CHANGELOG.md", true), (package("0.3.0").as_str(), false), (".sha256", false)] {
             let partly = serve(|address| released(address, "0.3.0").into_iter().filter(|page| !page.0.ends_with(missing)).collect());
             let found = partly.look("0.2.0").await.unwrap();
             assert_eq!(found.is_some(), fine, "{missing}");
@@ -417,7 +430,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn the_installer_is_kept_only_when_it_matches_its_sum() {
         let setup = b"installer".to_vec();
-        let good = format!("{}  YouTubeDownloader-0.3.0-setup.exe\n", hex(&Sha256::digest(&setup)));
+        let good = format!("{}  {}\n", hex(&Sha256::digest(&setup)), package("0.3.0"));
         for (i, (sum, fine)) in [(good, true), ("0".repeat(64), false), ("odd".into(), false)].into_iter().enumerate() {
             let origin = serve(|address| {
                 let mut pages = released(address, "0.3.0");
@@ -437,7 +450,7 @@ mod tests {
                 assert!(origin.fetch(&gone, &folder, |_| ()).await.is_ok());
             } else {
                 assert_eq!(ended, Err(DAMAGED.into()));
-                assert!(!folder.join("YouTubeDownloader-0.3.0-setup.exe").exists());
+                assert!(!folder.join(package("0.3.0")).exists());
             }
             let _ = fs::remove_dir_all(&folder);
         }
