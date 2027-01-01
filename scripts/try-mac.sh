@@ -26,6 +26,15 @@ wait_for() {
   done
 }
 press() { osascript -e "tell application \"System Events\" to keystroke \"$1\" using command down"; }
+window() { osascript -e "tell application \"System Events\" to tell process \"streamforge\" to get $1"; }
+# click 100 50: that far from the corner of the window.
+click() {
+  local corner
+  corner=$(window "position of window 1")
+  osascript -l JavaScript -e "ObjC.import('CoreGraphics');
+    const at = { x: ${corner%%,*} + $1, y: ${corner##*, } + $2 };
+    for (const kind of [5, 1, 2]) { \$.CGEventPost(0, \$.CGEventCreateMouseEvent(\$(), kind, at, 0)); delay(0.1); }" > /dev/null
+}
 
 mkdir -p "$pictures"
 if [ -e "$app" ] || [ -e "$data" ]; then
@@ -74,9 +83,9 @@ done
 sleep 15
 running > /dev/null || fail "The app ended by itself"
 picture window
-osascript -e 'tell application "System Events" to tell process "streamforge" to get {position, size} of window 1' \
-  -e 'tell application "System Events" to tell process "streamforge" to get {position, size} of (first button of window 1 whose subrole is "AXCloseButton")' \
-  -e 'tell application "System Events" to tell process "streamforge" to get name of every menu bar item of menu bar 1' || echo "::warning::The window could not be read"
+close=$(window '{position, size} of (first button of window 1 whose subrole is "AXCloseButton")')
+seen="macOS $(sw_vers -productVersion), window $(window '{position, size} of window 1'), close button $close, menu $(window 'name of every menu bar item of menu bar 1')"
+echo "$seen"
 
 echo "== Cmd+Q"
 press q || fail "The keyboard cannot be used here"
@@ -101,7 +110,7 @@ open --env "STREAMFORGE_YTDLP=$work/yt-dlp" "$app"
 wait_for 30 running || fail "The app did not start again"
 sleep 8
 picture copied-link
-osascript -e 'tell application "System Events" to key code 48' # Tab, to the field for the link
+click 400 142 # the field for the link
 press v
 wait_for 20 test -s "$work/running" || fail "The pasted link did not start yt-dlp"
 picture pasted-link
@@ -112,3 +121,5 @@ both_gone() { ! kill -0 "$parent" && ! kill -0 "$child"; }
 wait_for 10 both_gone || fail "yt-dlp went on after the crash"
 
 echo "== All fine"
+# The page of the run shows this to everybody, the log only to who is signed in.
+echo "::notice::$seen"
