@@ -1153,7 +1153,8 @@ mod tests {
         let here = here.to_string_lossy();
         let status = |yt_dlp: ToolInfo| ToolStatus { yt_dlp, ffmpeg: found("ffmpeg"), deno: found(&here) };
         assert!(status(found(&here)).is_usable());
-        assert!(!status(found("C:\\nowhere\\yt-dlp.exe")).is_usable());
+        let gone = std::env::temp_dir().join("nowhere").join(program("yt-dlp"));
+        assert!(!status(found(&gone.to_string_lossy())).is_usable());
         assert!(!status(ToolInfo { available: false, ..found(&here) }).is_usable());
     }
 
@@ -1184,9 +1185,10 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_file_that_is_gone_with_its_folder_is_reported() {
-        let gone = "C:\\nowhere\\at all".to_string();
-        assert!(open_folder(gone.clone()).await.is_err());
-        assert!(reveal_file(format!("{gone}\\video.mp4"), gone).await.is_err());
+        let gone = std::env::temp_dir().join("nowhere").join("at all");
+        let text = |path: PathBuf| path.to_string_lossy().into_owned();
+        assert!(open_folder(text(gone.clone())).await.is_err());
+        assert!(reveal_file(text(gone.join("video.mp4")), text(gone)).await.is_err());
     }
 
     #[test]
