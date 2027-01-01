@@ -40,7 +40,7 @@ Tool lookup order is: explicit `STREAMFORGE_*` environment override, managed app
 ## Security properties
 
 - No shell interpolation and no user-supplied extra arguments.
-- HTTPS and a fixed YouTube host allow-list.
+- HTTPS and a fixed YouTube host allow-list. yt-dlp is limited to its YouTube extractors as well, because some YouTube links lead on to other addresses.
 - The window gets only the permissions it uses (`capabilities/default.json`). It cannot read the clipboard: the backend does and passes on nothing but a YouTube link.
 - Tool downloads in the build script are verified with publisher-provided SHA-256 files.
 - Browser-cookie support is opt-in and restricted to known browser identifiers. Cookies are passed directly to yt-dlp and never returned to or stored by the UI.

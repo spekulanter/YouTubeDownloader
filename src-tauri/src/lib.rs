@@ -18,6 +18,9 @@ use url::Url;
 
 const PROGRESS_PREFIX: &str = "__SF_PROGRESS__";
 const FILE_PREFIX: &str = "__SF_FILE__";
+/// yt-dlp may use only what it knows about YouTube. Some links there lead on to any address,
+/// such as `consent.youtube.com/m?continue=`, and it would follow them even into a home network.
+const ONLY_YOUTUBE: [&str; 2] = ["--use-extractors", "youtube.*"];
 /// How much of a playlist is read.
 const MOST_ENTRIES: usize = 200;
 /// An MP4 with H.264 and AAC, which every player, television and editor can read.
@@ -559,7 +562,7 @@ async fn ask(app: &AppHandle, url: &str, cookies_from_browser: &str, how: &[&str
         "--dump-single-json".into(),
         "--no-warnings".into(),
     ];
-    args.extend(how.iter().map(|one| one.to_string()));
+    args.extend(ONLY_YOUTUBE.iter().chain(how).map(|one| one.to_string()));
     add_runtime_args(&mut args, &status);
     add_cookie_args(&mut args, cookies_from_browser);
     args.push(url.to_owned());
@@ -703,6 +706,7 @@ fn download_args(request: &DownloadRequest, output: &Path, status: &ToolStatus) 
             args.push("--embed-thumbnail".into());
         }
     }
+    args.extend(ONLY_YOUTUBE.map(String::from));
     args.push(request.url.clone());
     args
 }
@@ -738,8 +742,10 @@ fn parse_progress(id: &str, line: &str) -> Option<ProgressPayload> {
 }
 
 #[tauri::command]
-async fn start_download(app: AppHandle, state: State<'_, DownloadState>, request: DownloadRequest) -> Result<(), String> {
+async fn start_download(app: AppHandle, state: State<'_, DownloadState>, mut request: DownloadRequest) -> Result<(), String> {
     let output = validate_request(&request)?;
+    // yt-dlp gets exactly the link that was checked.
+    request.url = validate_youtube_url(&request.url)?;
     state.begin(&request.id)?;
     let ended = download_with_retries(&app, &state, &request, &output).await;
     let payload = if state.finish(&request.id) {
@@ -968,7 +974,7 @@ fn classify_line(line: &str) -> &'static str {
     else if has(&["http error 403", "forbidden"]) { "forbidden" }
     else if has(&["ffmpeg"]) && has(&["not found", "not installed"]) { "missing_ffmpeg" }
     else if has(&["javascript runtime", "no supported javascript"]) || has(&["deno"]) && has(&["not found"]) { "missing_js_runtime" }
-    else if has(&["unsupported url", "invalid url"]) { "unsupported" }
+    else if has(&["unsupported url", "invalid url", "no suitable extractor"]) { "unsupported" }
     else if has(&["requested format is not available"]) { "no_format" }
     else if has(&["playlist does not exist", "playlist is private"]) { "no_playlist" }
     else if has(&[
@@ -1201,6 +1207,17 @@ mod tests {
         // A mix made by YouTube comes back as a single video.
         assert!(playlist_in(&serde_json::json!({ "_type": "video", "title": "Video" })).entries.is_empty());
         assert_eq!(classify_error("ERROR: [youtube:tab] PLx: YouTube said: The playlist does not exist."), "no_playlist");
+    }
+
+    #[test]
+    fn a_link_cannot_lead_out_of_youtube() {
+        let unavailable = ToolInfo { available: false, version: None, path: None, source: None, error: None };
+        let status = ToolStatus { yt_dlp: unavailable.clone(), ffmpeg: unavailable.clone(), deno: unavailable };
+        let args = download_args(&request(), Path::new("."), &status);
+        let limit = args.iter().position(|one| one == "--use-extractors").unwrap();
+        assert_eq!(args[limit + 1], "youtube.*");
+        assert_eq!(args.last(), Some(&request().url));
+        assert_eq!(classify_error("ERROR: No suitable extractor found for URL http://127.0.0.1:8765/"), "unsupported");
     }
 
     #[test]
