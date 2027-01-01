@@ -331,6 +331,11 @@ fn managed_tools_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_local_data_dir().ok().map(|p| p.join("tools"))
 }
 
+/// The file of a tool: `deno.exe` on Windows, `deno` elsewhere.
+fn program(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
 fn seed_bundled_tools(app: &AppHandle) {
     let Some(target) = managed_tools_dir(app) else { return };
     let Ok(resources) = app.path().resource_dir() else { return };
@@ -340,36 +345,64 @@ fn seed_bundled_tools(app: &AppHandle) {
     if !source.is_dir() || fs::create_dir_all(&target).is_err() {
         return;
     }
-    for name in ["yt-dlp.exe", "deno.exe", "ffmpeg.exe", "ffprobe.exe"] {
-        let from = source.join(name);
-        let to = target.join(name);
-        let dependency_changed = name != "yt-dlp.exe"
+    for name in ["yt-dlp", "deno", "ffmpeg", "ffprobe"] {
+        let from = source.join(program(name));
+        let to = target.join(program(name));
+        let dependency_changed = name != "yt-dlp"
             && from.metadata().ok().map(|m| m.len()) != to.metadata().ok().map(|m| m.len());
         if from.is_file() && (!to.exists() || dependency_changed) {
-            let _ = fs::copy(from, to);
+            let _ = place_tool(&from, &to);
         }
     }
 }
 
-fn tool_candidates(app: &AppHandle, env_name: &str, file_name: &str, command_name: &str) -> Vec<(PathBuf, &'static str)> {
+#[cfg(windows)]
+fn place_tool(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::copy(from, to).map(|_| ())
+}
+
+/// A new file with the same content that may be started. `fs::copy` would also copy the mark
+/// macOS gives to everything inside a downloaded app, and the system would then refuse to
+/// start the tool although the person has allowed the app. The old file is replaced and not
+/// rewritten, because macOS ends a program whose signed file has changed under its hands.
+#[cfg(not(windows))]
+fn place_tool(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let part = to.with_extension("part");
+    std::io::copy(&mut fs::File::open(from)?, &mut fs::File::create(&part)?)?;
+    fs::set_permissions(&part, fs::Permissions::from_mode(0o755))?;
+    fs::rename(part, to)
+}
+
+fn tool_candidates(app: &AppHandle, env_name: &str, command_name: &str) -> Vec<(PathBuf, &'static str)> {
+    let file_name = program(command_name);
     let mut result = Vec::new();
     if let Some(value) = std::env::var_os(env_name) {
         result.push((PathBuf::from(value), "environment"));
     }
     if let Some(dir) = managed_tools_dir(app) {
-        result.push((dir.join(file_name), "managed"));
+        result.push((dir.join(&file_name), "managed"));
     }
     if let Ok(dir) = app.path().resource_dir() {
-        result.push((dir.join("tools").join(file_name), "bundled"));
-        result.push((dir.join("resources").join("tools").join(file_name), "bundled"));
+        result.push((dir.join("tools").join(&file_name), "bundled"));
+        result.push((dir.join("resources").join("tools").join(&file_name), "bundled"));
     }
     result.push((PathBuf::from(command_name), "PATH"));
     result
 }
 
-async fn inspect_tool(app: &AppHandle, env_name: &str, file_name: &str, command_name: &str, version_arg: &str) -> ToolInfo {
+/// Why the system did not let a tool start that is there, if that was the reason.
+fn refused_start(command_name: &str, error: &std::io::Error) -> Option<String> {
+    if cfg!(windows) {
+        return matches!(error.raw_os_error(), Some(1260 | 577)).then(|| format!("Windows politika zablokovala spustenie {command_name}: {error}"));
+    }
+    (error.kind() != std::io::ErrorKind::NotFound).then(|| format!("Systém nedovolil spustiť {command_name}: {error}"))
+}
+
+async fn inspect_tool(app: &AppHandle, env_name: &str, command_name: &str, version_arg: &str) -> ToolInfo {
     let mut launch_error = None;
-    for (candidate, source) in tool_candidates(app, env_name, file_name, command_name) {
+    for (candidate, source) in tool_candidates(app, env_name, command_name) {
         if candidate.components().count() > 1 && !candidate.is_file() {
             continue;
         }
@@ -378,8 +411,8 @@ async fn inspect_tool(app: &AppHandle, env_name: &str, file_name: &str, command_
             .stdin(Stdio::null())
             .output()
             .await;
-        if let Ok(output) = output {
-            if output.status.success() {
+        match output {
+            Ok(output) if output.status.success() => {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 let version = stdout.lines().chain(stderr.lines()).find(|l| !l.trim().is_empty()).map(|s| s.trim().to_string());
@@ -391,10 +424,10 @@ async fn inspect_tool(app: &AppHandle, env_name: &str, file_name: &str, command_
                     error: None,
                 };
             }
-        } else if let Err(error) = output {
-            if error.raw_os_error() == Some(1260) || error.raw_os_error() == Some(577) {
-                launch_error = Some(format!("Windows politika zablokovala spustenie {command_name}: {error}"));
-            }
+            // Without an exit code it was ended by a signal, as macOS does with a file it does not trust.
+            Ok(output) if output.status.code().is_none() => launch_error = Some(format!("Systém ukončil {command_name} hneď po spustení.")),
+            Ok(_) => {}
+            Err(error) => launch_error = refused_start(command_name, &error).or(launch_error),
         }
     }
     ToolInfo { available: false, version: None, path: None, source: None, error: launch_error }
@@ -413,9 +446,9 @@ async fn tool_status(app: &AppHandle) -> ToolStatus {
 
 async fn inspect_tools(app: &AppHandle) -> ToolStatus {
     let (yt_dlp, ffmpeg, deno) = tokio::join!(
-        inspect_tool(app, "STREAMFORGE_YTDLP", "yt-dlp.exe", "yt-dlp", "--version"),
-        inspect_tool(app, "STREAMFORGE_FFMPEG", "ffmpeg.exe", "ffmpeg", "-version"),
-        inspect_tool(app, "STREAMFORGE_DENO", "deno.exe", "deno", "--version")
+        inspect_tool(app, "STREAMFORGE_YTDLP", "yt-dlp", "--version"),
+        inspect_tool(app, "STREAMFORGE_FFMPEG", "ffmpeg", "-version"),
+        inspect_tool(app, "STREAMFORGE_DENO", "deno", "--version")
     );
     ToolStatus { yt_dlp, ffmpeg, deno }
 }
@@ -940,7 +973,7 @@ async fn update_yt_dlp(app: AppHandle) -> Result<String, String> {
 
 /// Let yt-dlp update itself. The caller holds `YtDlpUse` for writing.
 async fn replace_yt_dlp(app: &AppHandle) -> Result<String, String> {
-    let info = inspect_tool(app, "STREAMFORGE_YTDLP", "yt-dlp.exe", "yt-dlp", "--version").await;
+    let info = inspect_tool(app, "STREAMFORGE_YTDLP", "yt-dlp", "--version").await;
     let path = info.path.ok_or_else(|| "yt-dlp sa nenašiel.".to_string())?;
     let output = hidden_command(path).args(["--no-config", "--encoding", "utf-8", "--update-to", "stable"]).stdin(Stdio::null()).output().await.map_err(|e| format!("Aktualizácia sa nedá spustiť: {e}"))?;
     *app.state::<KnownTools>().0.lock().await = None;
@@ -1207,6 +1240,36 @@ mod tests {
         // A mix made by YouTube comes back as a single video.
         assert!(playlist_in(&serde_json::json!({ "_type": "video", "title": "Video" })).entries.is_empty());
         assert_eq!(classify_error("ERROR: [youtube:tab] PLx: YouTube said: The playlist does not exist."), "no_playlist");
+    }
+
+    #[test]
+    fn a_tool_is_placed_whole_over_an_older_one() {
+        assert_eq!(program("deno"), if cfg!(windows) { "deno.exe" } else { "deno" });
+        let folder = std::env::temp_dir().join(format!("streamforge-place-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (from, to) = (folder.join("new"), folder.join(program("deno")));
+        fs::write(&from, b"new tool").unwrap();
+        for older in [None, Some("a much longer older tool")] {
+            if let Some(older) = older { fs::write(&to, older).unwrap(); }
+            place_tool(&from, &to).unwrap();
+            assert_eq!(fs::read(&to).unwrap(), b"new tool");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&to).unwrap().permissions().mode() & 0o777, 0o755);
+        }
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 2, "nothing else stays behind");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_missing_tool_is_not_a_refused_one() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(refused_start("deno", &Error::from(ErrorKind::NotFound)), None);
+        // Blocked by a policy on Windows, "operation not permitted" elsewhere.
+        let refused = Error::from_raw_os_error(if cfg!(windows) { 1260 } else { 1 });
+        assert!(refused_start("deno", &refused).unwrap().contains("deno"));
     }
 
     #[test]

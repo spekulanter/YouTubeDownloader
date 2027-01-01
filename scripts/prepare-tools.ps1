@@ -1,16 +1,33 @@
+# Downloads yt-dlp, Deno and FFmpeg for the app and checks each against the checksum its
+# publisher gives. Runs in Windows PowerShell and in PowerShell 7, on a Mac too. The tools
+# of the other system can be prepared with -Platform, only not tried.
 [CmdletBinding()]
 param(
-    [string]$TargetDirectory = (Join-Path $PSScriptRoot '..\src-tauri\resources\tools'),
+    [string]$TargetDirectory = (Join-Path $PSScriptRoot '../src-tauri/resources/tools'),
+    [ValidateSet('windows', 'macos')][string]$Platform = $(if ($IsMacOS) { 'macos' } else { 'windows' }),
     [switch]$SkipFfmpeg
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $target = [System.IO.Path]::GetFullPath($TargetDirectory)
+$mac = $Platform -eq 'macos'
+$exe = if ($mac) { '' } else { '.exe' }
+$isThisSystem = $mac -eq [bool]$IsMacOS
+# A fixed version with its sums, so a changed file is noticed even if its server was broken
+# into. For a newer one take the number and both .sha256 files from ffmpeg.martin-riedl.de.
+$macFfmpegBuild = '1795207104_9.1'
+$macFfmpeg = @{
+    ffmpeg = '1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1'
+    ffprobe = '6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd'
+}
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("streamforge-tools-" + [guid]::NewGuid().ToString('N'))
 
 function Get-GitHubLatestRelease([string]$Repository) {
-    Invoke-RestMethod -Headers @{ 'User-Agent' = 'StreamForge-build' } -Uri "https://api.github.com/repos/$Repository/releases/latest"
+    $headers = @{ 'User-Agent' = 'StreamForge-build' }
+    # Build machines share their addresses, and GitHub answers only 60 anonymous questions an hour.
+    if ($env:GITHUB_TOKEN) { $headers.Authorization = "Bearer $env:GITHUB_TOKEN" }
+    Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$Repository/releases/latest"
 }
 
 function Get-ExpectedHash([string]$ChecksumFile, [string]$FileName) {
@@ -39,18 +56,19 @@ try {
     New-Item -ItemType Directory -Path $target -Force | Out-Null
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
-    Write-Host 'Downloading official yt-dlp Windows executable...'
+    Write-Host "Downloading official yt-dlp for $Platform..."
+    $ytName = if ($mac) { 'yt-dlp_macos' } else { 'yt-dlp.exe' }
     $ytRelease = Get-GitHubLatestRelease 'yt-dlp/yt-dlp'
-    $ytAsset = $ytRelease.assets | Where-Object name -eq 'yt-dlp.exe' | Select-Object -First 1
+    $ytAsset = $ytRelease.assets | Where-Object name -eq $ytName | Select-Object -First 1
     $ytChecksums = $ytRelease.assets | Where-Object name -eq 'SHA2-256SUMS' | Select-Object -First 1
     if (-not $ytAsset -or -not $ytChecksums) { throw 'Required yt-dlp release assets were not found.' }
-    $ytTemp = Join-Path $tempRoot 'yt-dlp.exe'
-    Save-VerifiedFile $ytAsset.browser_download_url $ytChecksums.browser_download_url $ytTemp 'yt-dlp.exe'
-    Copy-Item -LiteralPath $ytTemp -Destination (Join-Path $target 'yt-dlp.exe') -Force
+    $ytTemp = Join-Path $tempRoot $ytName
+    Save-VerifiedFile $ytAsset.browser_download_url $ytChecksums.browser_download_url $ytTemp $ytName
+    Copy-Item -LiteralPath $ytTemp -Destination (Join-Path $target "yt-dlp$exe") -Force
 
-    Write-Host 'Downloading official Deno Windows runtime...'
+    Write-Host "Downloading official Deno for $Platform..."
     $denoRelease = Get-GitHubLatestRelease 'denoland/deno'
-    $denoZipName = 'deno-x86_64-pc-windows-msvc.zip'
+    $denoZipName = if ($mac) { 'deno-aarch64-apple-darwin.zip' } else { 'deno-x86_64-pc-windows-msvc.zip' }
     $denoAsset = $denoRelease.assets | Where-Object name -eq $denoZipName | Select-Object -First 1
     $denoChecksum = $denoRelease.assets | Where-Object name -eq "$denoZipName.sha256sum" | Select-Object -First 1
     if (-not $denoAsset -or -not $denoChecksum) { throw 'Required Deno release assets were not found.' }
@@ -58,9 +76,29 @@ try {
     Save-VerifiedFile $denoAsset.browser_download_url $denoChecksum.browser_download_url $denoZip $denoZipName
     $denoExtract = Join-Path $tempRoot 'deno'
     Expand-Archive -LiteralPath $denoZip -DestinationPath $denoExtract -Force
-    Copy-Item -LiteralPath (Join-Path $denoExtract 'deno.exe') -Destination (Join-Path $target 'deno.exe') -Force
+    Copy-Item -LiteralPath (Join-Path $denoExtract "deno$exe") -Destination (Join-Path $target "deno$exe") -Force
 
-    if (-not $SkipFfmpeg) {
+    if ($mac -and -not $SkipFfmpeg) {
+        Write-Host 'Downloading the signed FFmpeg build for Apple Silicon...'
+        foreach ($name in $macFfmpeg.Keys) {
+            $zip = Join-Path $tempRoot "$name.zip"
+            Invoke-WebRequest -UseBasicParsing -Uri "https://ffmpeg.martin-riedl.de/download/macos/arm64/$macFfmpegBuild/$name.zip" -OutFile $zip -TimeoutSec 120
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $macFfmpeg[$name]) { throw "$name SHA-256 mismatch." }
+            Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $tempRoot $name) -Force
+            Copy-Item -LiteralPath (Join-Path (Join-Path $tempRoot $name) $name) -Destination (Join-Path $target $name) -Force
+        }
+        $ffVersion = $macFfmpegBuild.Split('_')[1]
+        $licenseTarget = Join-Path $target 'licenses/ffmpeg'
+        New-Item -ItemType Directory -Path $licenseTarget -Force | Out-Null
+        foreach ($file in 'COPYING.GPLv3', 'LICENSE.md') {
+            Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n$ffVersion/$file" -OutFile (Join-Path $licenseTarget $file) -TimeoutSec 60
+        }
+        Set-Content -LiteralPath (Join-Path $licenseTarget 'SOURCE.txt') -Encoding Ascii -Value @(
+            "FFmpeg $ffVersion for macOS, licensed under the GPL version 3.",
+            'Built and signed by https://ffmpeg.martin-riedl.de with https://git.martin-riedl.de/ffmpeg/build-script',
+            "Source: https://github.com/FFmpeg/FFmpeg/tree/n$ffVersion")
+    }
+    elseif (-not $SkipFfmpeg) {
         Write-Host 'Downloading the verified Gyan FFmpeg essentials build...'
         $ffRelease = Get-GitHubLatestRelease 'GyanD/codexffmpeg'
         $ffAsset = $ffRelease.assets | Where-Object name -match '^ffmpeg-.+-essentials_build\.zip$' | Select-Object -First 1
@@ -77,7 +115,7 @@ try {
         Copy-Item -LiteralPath $ffmpegExe.FullName -Destination (Join-Path $target 'ffmpeg.exe') -Force
         Copy-Item -LiteralPath $ffprobeExe.FullName -Destination (Join-Path $target 'ffprobe.exe') -Force
         $ffRoot = Split-Path -Parent (Split-Path -Parent $ffmpegExe.FullName)
-        $licenseTarget = Join-Path $target 'licenses\ffmpeg'
+        $licenseTarget = Join-Path $target 'licenses/ffmpeg'
         New-Item -ItemType Directory -Path $licenseTarget -Force | Out-Null
         Get-ChildItem -LiteralPath $ffRoot -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $licenseTarget -Force }
     }
@@ -89,11 +127,16 @@ try {
     Invoke-WebRequest -Uri "https://raw.githubusercontent.com/denoland/deno/$($denoRelease.tag_name)/LICENSE.md" -OutFile (Join-Path $licenses 'deno-LICENSE.md') -TimeoutSec 60
 
     Write-Host "Tools prepared in $target"
-    & (Join-Path $target 'yt-dlp.exe') --version
-    & (Join-Path $target 'deno.exe') --version
-    if (-not $SkipFfmpeg) {
-        try { & (Join-Path $target 'ffmpeg.exe') -version | Select-Object -First 1 }
-        catch { Write-Warning "FFmpeg was downloaded and verified, but Windows refused to launch it: $($_.Exception.Message)" }
+    if ($mac -and $isThisSystem) {
+        Get-ChildItem -LiteralPath $target -File | Where-Object Extension -eq '' | ForEach-Object { chmod 755 $_.FullName }
+    }
+    if ($isThisSystem) {
+        & (Join-Path $target "yt-dlp$exe") --version
+        & (Join-Path $target "deno$exe") --version
+        if (-not $SkipFfmpeg) {
+            try { & (Join-Path $target "ffmpeg$exe") -version | Select-Object -First 1 }
+            catch { Write-Warning "FFmpeg was downloaded and verified, but the system refused to launch it: $($_.Exception.Message)" }
+        }
     }
 }
 finally {

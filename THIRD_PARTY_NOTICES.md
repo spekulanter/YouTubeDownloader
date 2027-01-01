@@ -9,7 +9,7 @@ This repository orchestrates or may redistribute the following independently mai
 | yt-dlp | https://github.com/yt-dlp/yt-dlp | Unlicense, plus third-party notices in official executable distributions |
 | yt-dlp-ejs | https://github.com/yt-dlp/ejs | Unlicense with bundled third-party ISC/MIT components |
 | Deno | https://github.com/denoland/deno | MIT |
-| FFmpeg | https://ffmpeg.org | LGPL/GPL depending on build configuration; the selected Gyan essentials build is advertised as GPLv3 |
+| FFmpeg | https://ffmpeg.org | LGPL/GPL depending on build configuration; the selected Gyan essentials build for Windows and the martin-riedl.de build for macOS are GPLv3 |
 | Rust libraries: reqwest, sha2, arboard, tauri-winrt-notification, tokio, windows-sys and others in `src-tauri/Cargo.lock` | https://crates.io | mostly MIT OR Apache-2.0 |
 | Lucide | https://github.com/lucide-icons/lucide | ISC |
 

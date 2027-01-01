@@ -67,11 +67,13 @@ npm run check
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-The tool-preparation script downloads:
+The tool-preparation script downloads for Windows:
 
 - the latest official `yt-dlp.exe` and verifies it against the release `SHA2-256SUMS`;
 - the latest official Deno x64 Windows ZIP and its `.sha256sum`;
 - the Gyan FFmpeg release essentials ZIP from its official GitHub mirror, checked against the release asset SHA-256 digest.
+
+On a Mac (Apple Silicon, in PowerShell 7) or with `-Platform macos` it takes `yt-dlp_macos` and the Deno build for Apple Silicon from the same releases, and a fixed signed FFmpeg build from ffmpeg.martin-riedl.de, whose SHA-256 is written in the script.
 
 Downloaded executables are build inputs and are ignored by Git.
 

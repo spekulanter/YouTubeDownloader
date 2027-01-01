@@ -1,5 +1,10 @@
 # Zmeny
 
+## [0.2.0] (pripravuje sa)
+
+### Nové
+- Verzia pre macOS na počítačoch s procesorom Apple (M1 a novší).
+
 ## [0.1.6] 2027-01-01
 
 ### Zmenené

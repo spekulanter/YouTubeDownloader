@@ -4,7 +4,10 @@ src-tauri/target/
 src-tauri/gen/schemas/
 src-tauri/resources/tools/*.exe
 src-tauri/resources/tools/*.dll
-src-tauri/resources/tools/ffmpeg/
+src-tauri/resources/tools/yt-dlp
+src-tauri/resources/tools/deno
+src-tauri/resources/tools/ffmpeg
+src-tauri/resources/tools/ffprobe
 src-tauri/resources/tools/licenses/
 *.log
 .DS_Store
