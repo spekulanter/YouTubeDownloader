@@ -1,7 +1,9 @@
 //! A newer version of this app: look on GitHub, fetch its installer and start it.
 //!
 //! Only a normal release counts, never a draft or a pre-release. Looking is an ordinary
-//! request for a public page and can be switched off. The installer comes from the releases
+//! request for a public page and can be switched off. GitHub's API would tell everything at
+//! once, but it answers one address only 60 times an hour, and a whole company or a block
+//! of flats can share one. The installer comes from the releases
 //! of this project only and has to match the `.sha256` file published beside it. That finds
 //! a damaged download; it does not protect from a release that was itself forged.
 
@@ -14,18 +16,23 @@ use std::{
     time::Duration,
 };
 
-use serde::{Deserialize, Serialize};
+use reqwest::{header, redirect::Policy, StatusCode};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::{DownloadState, YtDlpUse};
 
-const LATEST: &str = "https://api.github.com/repos/spekulanter/YouTubeDownloader/releases/latest";
+/// Leads on to the page of the newest normal release.
+const LATEST: &str = "https://github.com/spekulanter/YouTubeDownloader/releases/latest";
 const PAGES: &str = "https://github.com/spekulanter/YouTubeDownloader/releases/tag/";
 const FILES: &str = "https://github.com/spekulanter/YouTubeDownloader/releases/download/";
+const SOURCES: &str = "https://raw.githubusercontent.com/spekulanter/YouTubeDownloader/";
 /// The installer has about 110 MB; anything near this is something else.
 const MOST_BYTES: u64 = 600 << 20;
 const MOST_NOTES: usize = 6_000;
+/// For a short answer. The installer may take as long as it keeps coming.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 const UNREACHABLE: &str = "GitHub sa neozýva. Skontroluj internet a skús to znova.";
 /// GitHub answers only so many questions from one address in an hour.
@@ -72,29 +79,11 @@ impl UpdateState {
     }
 }
 
-#[derive(Deserialize)]
-struct Told {
-    tag_name: String,
-    #[serde(default)]
-    draft: bool,
-    #[serde(default)]
-    prerelease: bool,
-    body: Option<String>,
-    #[serde(default)]
-    assets: Vec<Asset>,
-}
-
-#[derive(Deserialize)]
-struct Asset {
-    name: String,
-    size: u64,
-    browser_download_url: String,
-}
-
 /// Where the releases are. Tests bring their own place on this computer.
 struct Origin {
     latest: String,
     files: String,
+    sources: String,
     /// A file may be handed on to GitHub's own storage and nowhere else.
     github: bool,
 }
@@ -102,69 +91,54 @@ struct Origin {
 impl Origin {
     fn here() -> Self {
         match trial() {
-            Some(place) => Self { latest: format!("{place}/latest"), files: format!("{place}/files/"), github: false },
-            None => Self { latest: LATEST.into(), files: FILES.into(), github: true },
+            Some(place) => Self { latest: format!("{place}/latest"), files: format!("{place}/files/"), sources: format!("{place}/sources/"), github: false },
+            None => Self { latest: LATEST.into(), files: FILES.into(), sources: SOURCES.into(), github: true },
         }
     }
 
     fn http(&self) -> Result<reqwest::Client, String> {
         let github = self.github;
-        let onward = reqwest::redirect::Policy::custom(move |next| {
+        client(Policy::custom(move |next| {
             let known = next.url().scheme() == "https"
                 && next.url().host_str().is_some_and(|host| {
-                    host == "github.com" || host == "api.github.com" || host.ends_with(".githubusercontent.com")
+                    host == "github.com" || host.ends_with(".githubusercontent.com")
                 });
             if github && known && next.previous().len() < 6 { next.follow() } else { next.stop() }
-        });
-        reqwest::Client::builder()
-            .user_agent("YouTubeDownloader")
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(30))
-            .redirect(onward)
-            .build()
-            .map_err(|_| UNREACHABLE.into())
+        }))
     }
 
     /// The newest normal release, when it is newer than this app.
     async fn look(&self, mine: &str) -> Result<Option<Release>, String> {
-        let answer = self
-            .http()?
-            .get(&self.latest)
-            .header("Accept", "application/vnd.github+json")
-            .timeout(Duration::from_secs(20))
-            .send()
-            .await
-            .map_err(|_| UNREACHABLE)?;
-        if answer.status().as_u16() == 404 {
-            return Ok(None); // nothing was released yet
+        let answer = client(Policy::none())?.get(&self.latest).timeout(PATIENCE).send().await.map_err(|_| UNREACHABLE)?;
+        match answer.status() {
+            StatusCode::NOT_FOUND => return Ok(None), // nothing was released yet
+            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => return Err(LIMITED.into()),
+            status if !status.is_redirection() => return Err(UNREACHABLE.into()),
+            _ => {}
         }
-        if matches!(answer.status().as_u16(), 403 | 429) {
-            return Err(LIMITED.into());
+        let page = answer.headers().get(header::LOCATION).and_then(|page| page.to_str().ok()).unwrap_or_default();
+        // Only the number is taken from the answer; every address is ours.
+        match page.rsplit_once("/releases/tag/v") {
+            Some((_, version)) if is_newer(version, mine) => self.release(version).await,
+            _ => Ok(None),
         }
-        if !answer.status().is_success() {
-            return Err(UNREACHABLE.into());
-        }
-        let told = answer.json::<Told>().await.map_err(|_| UNREACHABLE)?;
-        Ok(self.release(told).filter(|release| is_newer(&release.version, mine)))
     }
 
-    fn release(&self, told: Told) -> Option<Release> {
-        if told.draft || told.prerelease {
-            return None;
-        }
-        let version = told.tag_name.strip_prefix('v')?.to_owned();
-        numbers(&version)?;
+    /// What is known about a version. None when it has no installer, such as 0.1.4, whose
+    /// files had other names and no sum.
+    async fn release(&self, version: &str) -> Result<Option<Release>, String> {
+        let http = self.http()?;
         let file = format!("YouTubeDownloader-{version}-setup.exe");
-        let asset = |name: &str| {
-            let found = told.assets.iter().find(|asset| asset.name == name)?;
-            // The address is ours, not whatever the answer names.
-            let url = format!("{}v{version}/{name}", self.files);
-            (found.browser_download_url == url).then_some((url, found.size))
-        };
-        let (url, bytes) = asset(&file)?;
-        let (sum_url, _) = asset(&format!("{file}.sha256"))?;
-        let notes = told.body.unwrap_or_default().chars().take(MOST_NOTES).collect();
-        Some(Release { version, notes, file, url, sum_url, bytes })
+        let url = format!("{}v{version}/{file}", self.files);
+        let sum_url = format!("{url}.sha256");
+        let changes = format!("{}v{version}/CHANGELOG.md", self.sources);
+        let (bytes, sum, changes) = tokio::join!(size_of(&http, &url), size_of(&http, &sum_url), async {
+            get(&http, &changes).await?.text().await.map_err(|_| UNREACHABLE.to_owned())
+        });
+        let (Some(bytes), Some(_)) = (bytes?, sum?) else { return Ok(None) };
+        // An update without its notes is still an update.
+        let notes = changes.map(|all| notes_in(&all, version)).unwrap_or_default();
+        Ok(Some(Release { version: version.to_owned(), notes, file, url, sum_url, bytes }))
     }
 
     /// Fetch the installer into `folder` and check it. One that is there already is kept.
@@ -209,6 +183,33 @@ impl Origin {
         }
         Ok(installer)
     }
+}
+
+fn client(onward: Policy) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent("YouTubeDownloader")
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(30))
+        .redirect(onward)
+        .build()
+        .map_err(|_| UNREACHABLE.into())
+}
+
+/// How big a file is, None when it is not there.
+async fn size_of(http: &reqwest::Client, url: &str) -> Result<Option<u64>, String> {
+    let answer = http.head(url).timeout(PATIENCE).send().await.map_err(|_| UNREACHABLE)?;
+    if answer.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let size = answer.headers().get(header::CONTENT_LENGTH).and_then(|size| size.to_str().ok()?.parse().ok());
+    if answer.status().is_success() && size > Some(0) { Ok(size) } else { Err(UNREACHABLE.into()) }
+}
+
+/// The section of one version in CHANGELOG.md, without its heading.
+fn notes_in(changelog: &str, version: &str) -> String {
+    let start = format!("## [{version}]");
+    let section = changelog.lines().skip_while(|line| !line.starts_with(&start)).skip(1).take_while(|line| !line.starts_with("## ["));
+    section.collect::<Vec<_>>().join("\n").trim().chars().take(MOST_NOTES).collect()
 }
 
 async fn get(http: &reqwest::Client, url: &str) -> Result<reqwest::Response, String> {
@@ -336,7 +337,7 @@ mod tests {
     use super::*;
     use std::{io::Read, net::TcpListener};
 
-    /// Serves `(path, status, body)` on this computer.
+    /// Serves `(path, status, body)` on this computer. The body of a 302 is where it leads.
     fn serve(pages: impl FnOnce(&str) -> Vec<(String, u16, Vec<u8>)>) -> Origin {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
@@ -349,28 +350,30 @@ mod tests {
                 let asked = String::from_utf8_lossy(&asked[..n]).into_owned();
                 let path = asked.split(' ').nth(1).unwrap_or("");
                 let (status, body) = pages.iter().find(|page| page.0 == path).map_or((404, &[][..]), |page| (page.1, &page.2));
-                let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                let _ = stream.write_all(body);
+                let onward = if status == 302 { format!("Location: {}\r\n", String::from_utf8_lossy(body)) } else { String::new() };
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\n{onward}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                if !asked.starts_with("HEAD") {
+                    let _ = stream.write_all(body);
+                }
             }
         });
         origin(&address)
     }
 
     fn origin(address: &str) -> Origin {
-        Origin { latest: format!("{address}/latest"), files: format!("{address}/files/"), github: false }
+        Origin { latest: format!("{address}/latest"), files: format!("{address}/files/"), sources: format!("{address}/sources/"), github: false }
     }
 
-    fn told(address: &str, version: &str, extra: &str) -> Vec<u8> {
-        let file = format!("YouTubeDownloader-{version}-setup.exe");
-        let asset = |name: &str| {
-            format!(r#"{{"name":"{name}","size":9,"browser_download_url":"{address}/files/v{version}/{name}"}}"#)
-        };
-        format!(
-            r#"{{"tag_name":"v{version}","body":"Novinky"{extra},"assets":[{},{}]}}"#,
-            asset(&file),
-            asset(&format!("{file}.sha256"))
-        )
-        .into_bytes()
+    /// The pages of a release with everything it needs.
+    fn released(address: &str, version: &str) -> Vec<(String, u16, Vec<u8>)> {
+        let setup = format!("/files/v{version}/YouTubeDownloader-{version}-setup.exe");
+        let sum = format!("{}  setup\n", hex(&Sha256::digest(b"installer")));
+        vec![
+            ("/latest".into(), 302, format!("{address}/releases/tag/v{version}").into_bytes()),
+            (format!("{setup}.sha256"), 200, sum.into_bytes()),
+            (setup, 200, b"installer".to_vec()),
+            (format!("/sources/v{version}/CHANGELOG.md"), 200, format!("# Zmeny\n\n## [{version}] dnes\n\n### Nové\n- Novinka\n\n## [0.0.1]\n- Staré\n").into_bytes()),
+        ]
     }
 
     #[test]
@@ -383,29 +386,32 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_normal_release_is_found_and_a_pre_release_is_not() {
-        let place = "http://here";
-        let read = |body: Vec<u8>| origin(place).release(serde_json::from_slice(&body).unwrap());
-        let found = read(told(place, "0.3.0", "")).unwrap();
-        assert_eq!((found.version.as_str(), found.notes.as_str(), found.bytes), ("0.3.0", "Novinky", 9));
-        assert_eq!(read(told(place, "0.3.0", r#","prerelease":true"#)), None);
-        assert_eq!(read(told(place, "0.3.0", r#","draft":true"#)), None);
-        assert_eq!(read(told(place, "0.3.0-rc1", "")), None);
-        assert_eq!(read(told("http://elsewhere", "0.3.0", "")), None);
-        // Such as 0.1.4, whose files had other names and no sum.
-        assert_eq!(read(br#"{"tag_name":"v0.1.4","body":null}"#.to_vec()), None);
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_newer_release_is_found_with_its_notes() {
+        let newest = serve(|address| released(address, "0.3.0"));
+        let found = newest.look("0.2.0").await.unwrap().unwrap();
+        assert_eq!((found.version.as_str(), found.notes.as_str(), found.bytes), ("0.3.0", "### Nové\n- Novinka", 9));
+        assert_eq!(newest.look("0.3.0").await, Ok(None));
+        assert_eq!(newest.look("0.4.0").await, Ok(None));
+        // The notes are not worth an error, the installer and its sum are needed.
+        for (missing, fine) in [("CHANGELOG.md", true), ("setup.exe", false), (".sha256", false)] {
+            let partly = serve(|address| released(address, "0.3.0").into_iter().filter(|page| !page.0.ends_with(missing)).collect());
+            let found = partly.look("0.2.0").await.unwrap();
+            assert_eq!(found.is_some(), fine, "{missing}");
+            assert!(found.is_none_or(|release| release.notes.is_empty()));
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn nothing_released_is_no_trouble_but_silence_is() {
+    async fn an_odd_answer_offers_nothing_and_silence_is_trouble() {
+        for odd in ["https://github.com/x/releases", "/releases/tag/v0.3.0-rc1", "/releases/tag/0.3.0", "/releases/tag/v0.3.0/../../evil", ""] {
+            assert_eq!(serve(|_| vec![("/latest".into(), 302, odd.into())]).look("0.2.0").await, Ok(None), "{odd}");
+        }
         assert_eq!(serve(|_| Vec::new()).look("0.2.0").await, Ok(None));
-        assert_eq!(serve(|_| vec![("/latest".into(), 500, Vec::new())]).look("0.2.0").await, Err(UNREACHABLE.into()));
-        assert_eq!(serve(|_| vec![("/latest".into(), 403, Vec::new())]).look("0.2.0").await, Err(LIMITED.into()));
+        for (status, trouble) in [(500, UNREACHABLE), (200, UNREACHABLE), (403, LIMITED), (429, LIMITED)] {
+            assert_eq!(serve(|_| vec![("/latest".into(), status, Vec::new())]).look("0.2.0").await, Err(trouble.into()), "{status}");
+        }
         assert_eq!(origin("http://127.0.0.1:1").look("0.2.0").await, Err(UNREACHABLE.into()));
-        let newest = serve(|address| vec![("/latest".into(), 200, told(address, "0.3.0", ""))]);
-        assert_eq!(newest.look("0.2.0").await.unwrap().unwrap().version, "0.3.0");
-        assert_eq!(newest.look("0.3.0").await, Ok(None));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -413,12 +419,11 @@ mod tests {
         let setup = b"installer".to_vec();
         let good = format!("{}  YouTubeDownloader-0.3.0-setup.exe\n", hex(&Sha256::digest(&setup)));
         for (i, (sum, fine)) in [(good, true), ("0".repeat(64), false), ("odd".into(), false)].into_iter().enumerate() {
-            let at = "/files/v0.3.0/YouTubeDownloader-0.3.0-setup.exe";
-            let origin = serve(|address| vec![
-                ("/latest".into(), 200, told(address, "0.3.0", "")),
-                (at.into(), 200, setup.clone()),
-                (format!("{at}.sha256"), 200, sum.into_bytes()),
-            ]);
+            let origin = serve(|address| {
+                let mut pages = released(address, "0.3.0");
+                pages.iter_mut().find(|page| page.0.ends_with(".sha256")).unwrap().2 = sum.into_bytes();
+                pages
+            });
             let release = origin.look("0.2.0").await.unwrap().unwrap();
             let folder = std::env::temp_dir().join(format!("youtube-downloader-update-{}-{i}", std::process::id()));
             let mut seen = 0;

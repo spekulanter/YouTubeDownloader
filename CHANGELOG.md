@@ -5,6 +5,9 @@
 ### Nové
 - Verzia pre macOS na počítačoch s procesorom Apple (M1 a novší).
 
+### Opravené
+- Kontrola novej verzie už nezlyhá v sieti, z ktorej sa GitHubu pýta veľa ľudí naraz.
+
 ## [0.1.6] 2027-01-01
 
 ### Zmenené

@@ -29,7 +29,7 @@ managed yt-dlp.exe ── FFmpeg/ffprobe ── Deno runtime
 
 ## Updating the app
 
-`update.rs` reads the latest GitHub release of this repository, downloads `YouTubeDownloader-<version>-setup.exe` and compares it with the `.sha256` beside it. It starts the installer only for a copy installed by NSIS, with `/P /R /UPDATE`, and then ends the app. The checksum finds a damaged download; it does not protect from a forged release, which only a signature could do.
+`update.rs` learns the latest version from the address `releases/latest` leads to, its size from the installer and its notes from `CHANGELOG.md` under that tag. It does not use the GitHub API, which answers one address only 60 times an hour. It downloads `YouTubeDownloader-<version>-setup.exe` and compares it with the `.sha256` beside it. It starts the installer only for a copy installed by NSIS, with `/P /R /UPDATE`, and then ends the app. The checksum finds a damaged download; it does not protect from a forged release, which only a signature could do.
 
 ## Tool lifecycle
 
