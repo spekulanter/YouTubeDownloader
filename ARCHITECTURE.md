@@ -25,7 +25,7 @@ managed yt-dlp.exe ── FFmpeg/ffprobe ── Deno runtime
 - **File name.** `%(title)s [%(id)s] <codec> <resolution>.<ext>`, with the codec only when it was chosen. Every quality therefore has its own file. When the file was there before, the result says so instead of reporting a download.
 - **New attempts.** `classify_error` turns the output of yt-dlp into a code. Temporary ones (403, bot check, network) are tried again up to three times, always with a newly read link; before the last attempt yt-dlp is updated if nothing else runs. Everything else is reported at once.
 - **yt-dlp in use.** A read-write lock lets any number of downloads and previews run together, while an update waits for them and keeps new ones waiting.
-- **Ending.** All child processes belong to a Windows job object (`children.rs`) that ends them with the app, also after a crash. What was not finished is shown as interrupted at the next start and continues from its partial files.
+- **Ending.** yt-dlp and everything it starts end with the app, also after a crash (`children.rs`): on Windows through a job object, on macOS each yt-dlp heads its own process group and a small shell beside it ends the group once the app is gone. What was not finished is shown as interrupted at the next start and continues from its partial files.
 
 ## Updating the app
 

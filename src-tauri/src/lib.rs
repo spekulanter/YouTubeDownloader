@@ -44,8 +44,11 @@ const PREVIEW_PAUSES: [u64; 3] = [1, 3, 6];
 
 fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
-    #[cfg(target_os = "windows")]
+    #[cfg(windows)]
     command.creation_flags(0x08000000);
+    // Its own group, so it can be ended with everything it starts (children.rs).
+    #[cfg(unix)]
+    command.process_group(0);
     command
 }
 
@@ -607,8 +610,9 @@ async fn ask(app: &AppHandle, url: &str, cookies_from_browser: &str, how: &[&str
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("Nepodarilo sa spustiť yt-dlp: {e}"))?;
-    children::end_with_app(&child);
+    let tied = children::end_with_app(&child);
     let output = child.wait_with_output().await.map_err(|e| format!("Čakanie na yt-dlp zlyhalo: {e}"))?;
+    tied.finished();
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let code = classify_error(&detail);
@@ -857,10 +861,10 @@ async fn run_download(app: &AppHandle, state: &DownloadState, request: &Download
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("Nepodarilo sa spustiť yt-dlp: {e}"))?;
-    children::end_with_app(&child);
+    let tied = children::end_with_app(&child);
     let pid = child.id().ok_or_else(|| "Proces yt-dlp nemá platné PID.".to_string())?;
     if !state.runs_as(&request.id, pid) {
-        end_process_tree(pid).await?;
+        children::end_tree(pid).await?;
     }
 
     let stdout = child.stdout.take().ok_or_else(|| "Nepodarilo sa čítať výstup yt-dlp.".to_string())?;
@@ -907,6 +911,7 @@ async fn run_download(app: &AppHandle, state: &DownloadState, request: &Download
 
     let exit = child.wait().await.map_err(|e| format!("Čakanie na yt-dlp zlyhalo: {e}"))?;
     state.stopped(&request.id);
+    tied.finished();
     let (file, already_there) = stdout_task.await.unwrap_or((None, false));
     let error_text = stderr_task.await.unwrap_or_else(|_| "Výstup chybového kanála nie je dostupný.".into());
     if exit.success() {
@@ -916,25 +921,10 @@ async fn run_download(app: &AppHandle, state: &DownloadState, request: &Download
     }
 }
 
-/// End yt-dlp together with everything it started, such as FFmpeg.
-async fn end_process_tree(pid: u32) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        let status = hidden_command("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).stdin(Stdio::null()).status().await.map_err(|e| format!("Proces sa nepodarilo ukončiť: {e}"))?;
-        if !status.success() { return Err("Windows nepotvrdil ukončenie procesu.".into()); }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let status = Command::new("kill").args(["-TERM", &pid.to_string()]).status().await.map_err(|e| format!("Proces sa nepodarilo ukončiť: {e}"))?;
-        if !status.success() { return Err("Systém nepotvrdil ukončenie procesu.".into()); }
-    }
-    Ok(())
-}
-
 #[tauri::command]
 async fn cancel_download(state: State<'_, DownloadState>, id: String) -> Result<(), String> {
     match state.cancel(&id)? {
-        Some(pid) => end_process_tree(pid).await,
+        Some(pid) => children::end_tree(pid).await,
         None => Ok(()),
     }
 }
