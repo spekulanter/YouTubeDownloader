@@ -68,6 +68,7 @@ export function Queue({ jobs, parallel, onParallel, onCancel, onRetry, onShow, o
                 </div>
               </>
             )}
+            {job.status === "completed" && job.alreadyThere && <p className="queue-note">Toto video už v rovnakom rozlíšení v priečinku máš, nič nové sa nestiahlo.</p>}
             {job.status === "failed" && <p className="failure-detail">{errorText(job)}</p>}
           </div>
           <div className="queue-actions">

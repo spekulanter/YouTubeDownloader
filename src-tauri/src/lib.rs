@@ -18,6 +18,17 @@ const PROGRESS_PREFIX: &str = "__SF_PROGRESS__";
 const FILE_PREFIX: &str = "__SF_FILE__";
 /// An MP4 with H.264 and AAC, which every player, television and editor can read.
 const COMPATIBLE_MP4: &str = "mp4-h264";
+/// Finds the resolution for the file name, each step better than the one before: the height,
+/// the usual name for the longer side (a film of 1920x800 is 1080p), and what YouTube says.
+/// The last one is missing for some formats, such as the one called Premium.
+const RESOLUTION_STEPS: [&str; 3] = [
+    r"video:%(height)s:(?P<sf_res>\d+)",
+    concat!(
+        "video:%(width)s %(height)s 7680=4320 4096=2160 3840=2160 2560=1440 1920=1080 1280=720 854=480 640=360 426=240 256=144",
+        r":\b(?P<sf_side>\d+) .*\b(?P=sf_side)=(?P<sf_res>\d+)",
+    ),
+    r"video:%(format_note)s:(?P<sf_res>\d+)p",
+];
 /// YouTube now and then refuses a request it accepts a moment later, sometimes twice in
 /// a row. These are the pauses before the second, third and fourth try, in seconds.
 const DOWNLOAD_PAUSES: [u64; 3] = [2, 6, 15];
@@ -115,7 +126,8 @@ struct PreviewState(AtomicU64);
 
 /// How one run of yt-dlp ended.
 enum Outcome {
-    Completed(Option<String>),
+    /// `already_there` means that the folder had the file and nothing was downloaded.
+    Completed { file: Option<String>, already_there: bool },
     Failed { code: String, detail: String },
 }
 
@@ -163,6 +175,8 @@ struct ProgressPayload {
     error_detail: Option<String>,
     /// Which try this is, such as 2/4. Nothing for the first one.
     attempt: Option<String>,
+    /// The folder had the file before, so nothing was downloaded.
+    already_there: bool,
 }
 
 impl ProgressPayload {
@@ -178,6 +192,7 @@ impl ProgressPayload {
             error_code: None,
             error_detail: None,
             attempt: None,
+            already_there: false,
         }
     }
 }
@@ -474,14 +489,47 @@ fn container_name(request: &DownloadRequest) -> &str {
     if request.container == COMPATIBLE_MP4 { "mp4" } else { &request.container }
 }
 
-fn format_selector(request: &DownloadRequest) -> String {
-    let height = match request.quality.as_str() {
-        "4320" | "2160" | "1440" | "1080" | "720" => Some(request.quality.as_str()),
+/// The longest side a picture of this quality can have. The height alone says little: 1080p is
+/// 1920 high in a vertical video, and in a film of 2560x1066 even 1440p is lower than 1080.
+fn longest_side(quality: &str) -> Option<u32> {
+    match quality {
+        "2160" => Some(4096),
+        "1440" => Some(2560),
+        "1080" => Some(1920),
+        "720" => Some(1280),
+        _ => None, // 8K is the most there is
+    }
+}
+
+/// The codec that was asked for, as it stands in the file name. Without it the same video in
+/// another codec would count as downloaded already.
+fn codec_name(request: &DownloadRequest) -> Option<&'static str> {
+    if request.container == COMPATIBLE_MP4 {
+        return Some("H.264");
+    }
+    match request.codec.as_str() {
+        "av1" => Some("AV1"),
+        "vp9" => Some("VP9"),
+        "h264" => Some("H.264"),
         _ => None,
-    };
+    }
+}
+
+/// Such as `Title [id] 1080p.mp4`, with the resolution that was really downloaded.
+fn file_name(request: &DownloadRequest) -> String {
+    let title = "%(title).180B [%(id)s]";
+    if request.mode == "audio" {
+        return format!("{title}.%(ext)s");
+    }
+    let codec = codec_name(request).map(|name| format!(" {name}")).unwrap_or_default();
+    format!("{title}{codec}%(sf_res& {{}}p|)s.%(ext)s")
+}
+
+fn format_selector(request: &DownloadRequest) -> String {
+    let size = longest_side(&request.quality).map(|side| format!("[width<=?{side}][height<=?{side}]")).unwrap_or_default();
     if request.container == COMPATIBLE_MP4 {
         // Nothing is converted, so both streams have to be right already at YouTube.
-        let video = format!("{}[vcodec^=avc1]", height.map(|h| format!("[height<={h}]")).unwrap_or_default());
+        let video = format!("{size}[vcodec^=avc1]");
         return format!("bv*{video}+ba[acodec^=mp4a]/b{video}[acodec^=mp4a]");
     }
     let codec = match request.codec.as_str() {
@@ -491,8 +539,7 @@ fn format_selector(request: &DownloadRequest) -> String {
         _ => None,
     };
     let mut filters = format!(
-        "{}{}",
-        height.map(|h| format!("[height<={h}]")).unwrap_or_default(),
+        "{size}{}",
         codec.map(|c| format!("[vcodec^={c}]")).unwrap_or_default()
     );
     let audio_selector = if request.container == "webm" {
@@ -526,7 +573,7 @@ fn download_args(request: &DownloadRequest, output: &Path, status: &ToolStatus) 
         "-P".into(),
         output.to_string_lossy().into_owned(),
         "-o".into(),
-        "%(title).180B [%(id)s].%(ext)s".into(),
+        file_name(request),
     ];
     add_runtime_args(&mut args, status);
     add_cookie_args(&mut args, &request.cookies_from_browser);
@@ -538,6 +585,12 @@ fn download_args(request: &DownloadRequest, output: &Path, status: &ToolStatus) 
             "--merge-output-format".into(), container_name(request).into(),
             "--remux-video".into(), container_name(request).into(),
         ]);
+        if longest_side(&request.quality).is_some() {
+            args.extend(["-S".into(), format!("res:{}", request.quality)]);
+        }
+        for step in RESOLUTION_STEPS {
+            args.extend(["--parse-metadata".into(), step.into()]);
+        }
     }
     if request.subtitles && request.mode == "video" {
         let subtitle_format = if request.container == "webm" { "vtt" } else { "srt" };
@@ -570,6 +623,11 @@ async fn read_output_line<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R) ->
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
+/// The file yt-dlp did not download because it is there already.
+fn skipped_file(line: &str) -> Option<&str> {
+    line.strip_prefix("[download] ")?.strip_suffix(" has already been downloaded")
+}
+
 fn parse_progress(id: &str, line: &str) -> Option<ProgressPayload> {
     let raw = line.strip_prefix(PROGRESS_PREFIX)?;
     let mut fields = raw.splitn(3, '|');
@@ -578,7 +636,7 @@ fn parse_progress(id: &str, line: &str) -> Option<ProgressPayload> {
     let eta = fields.next().map(str::trim).filter(|v| !v.is_empty() && *v != "NA").map(str::to_string);
     Some(ProgressPayload {
         id: id.to_owned(), status: "downloading".into(), percent, speed, eta,
-        message: None, file_path: None, error_code: None, error_detail: None, attempt: None,
+        message: None, file_path: None, error_code: None, error_detail: None, attempt: None, already_there: false,
     })
 }
 
@@ -591,15 +649,16 @@ async fn start_download(app: AppHandle, state: State<'_, DownloadState>, request
         ProgressPayload::status(&request.id, "cancelled", "Sťahovanie bolo zrušené.")
     } else {
         match ended? {
-            Outcome::Completed(file) => {
+            Outcome::Completed { file, already_there } => {
                 let mut payload = ProgressPayload::status(&request.id, "completed", "Súbor je pripravený.");
                 payload.percent = Some(100.0);
                 payload.file_path = file;
+                payload.already_there = already_there;
                 payload
             }
             Outcome::Failed { code, detail } => ProgressPayload {
                 id: request.id, status: "failed".into(), percent: None, speed: None, eta: None,
-                message: None, file_path: None, error_code: Some(code), error_detail: Some(detail), attempt: None,
+                message: None, file_path: None, error_code: Some(code), error_detail: Some(detail), attempt: None, already_there: false,
             },
         }
     };
@@ -651,7 +710,7 @@ async fn run_download(app: &AppHandle, state: &DownloadState, request: &Download
         return Err(status.ffmpeg.error.unwrap_or_else(|| "FFmpeg sa nenašiel. Je potrebný na spojenie a konverziu streamov.".into()));
     }
     if state.is_cancelled(&request.id) {
-        return Ok(Outcome::Completed(None));
+        return Ok(Outcome::Completed { file: None, already_there: false });
     }
     let args = download_args(request, output, &status);
     let mut child = hidden_command(yt_dlp)
@@ -675,16 +734,21 @@ async fn run_download(app: &AppHandle, state: &DownloadState, request: &Download
     let stdout_task = tokio::spawn(async move {
         let mut reader = BufReader::new(stdout);
         let mut final_file = None;
+        let mut skipped = None;
         while let Ok(Some(line)) = read_output_line(&mut reader).await {
             if let Some(payload) = parse_progress(&id_out, &line) {
                 app_out.emit("download-progress", payload).ok();
             } else if let Some(path) = line.strip_prefix(FILE_PREFIX) {
                 final_file = Some(path.trim().to_string());
+            } else if let Some(path) = skipped_file(&line) {
+                skipped = Some(path.to_string());
             } else if is_processing_line(&line) {
                 app_out.emit("download-progress", ProgressPayload::status(&id_out, "processing", line.trim())).ok();
             }
         }
-        final_file
+        // A resumed download skips its finished parts too, but those have other names.
+        let already_there = final_file.is_some() && final_file == skipped;
+        (final_file, already_there)
     });
     let app_err = app.clone();
     let id_err = request.id.clone();
@@ -707,10 +771,10 @@ async fn run_download(app: &AppHandle, state: &DownloadState, request: &Download
 
     let exit = child.wait().await.map_err(|e| format!("Čakanie na yt-dlp zlyhalo: {e}"))?;
     state.stopped(&request.id);
-    let final_file = stdout_task.await.unwrap_or(None);
+    let (file, already_there) = stdout_task.await.unwrap_or((None, false));
     let error_text = stderr_task.await.unwrap_or_else(|_| "Výstup chybového kanála nie je dostupný.".into());
     if exit.success() {
-        Ok(Outcome::Completed(final_file))
+        Ok(Outcome::Completed { file, already_there })
     } else {
         Ok(Outcome::Failed { code: classify_error(&error_text).to_string(), detail: error_line(&error_text) })
     }
@@ -982,7 +1046,7 @@ mod tests {
 
     #[test]
     fn selector_applies_resolution_and_codec_as_strict_filters() {
-        assert_eq!(format_selector(&request()), "bv*[height<=2160][vcodec^=av01]+(ba)/b[height<=2160][vcodec^=av01]");
+        assert_eq!(format_selector(&request()), "bv*[width<=?4096][height<=?4096][vcodec^=av01]+(ba)/b[width<=?4096][height<=?4096][vcodec^=av01]");
     }
 
     #[test]
@@ -992,7 +1056,7 @@ mod tests {
         // The codec is hidden then and keeps its last value.
         options.codec = "av1".into();
         options.quality = "1080".into();
-        assert_eq!(format_selector(&options), "bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/b[height<=1080][vcodec^=avc1][acodec^=mp4a]");
+        assert_eq!(format_selector(&options), "bv*[width<=?1920][height<=?1920][vcodec^=avc1]+ba[acodec^=mp4a]/b[width<=?1920][height<=?1920][vcodec^=avc1][acodec^=mp4a]");
         options.quality = "auto".into();
         assert_eq!(format_selector(&options), "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[vcodec^=avc1][acodec^=mp4a]");
 
@@ -1005,6 +1069,43 @@ mod tests {
         assert!(args.contains(&"--embed-thumbnail".into()));
         assert!(validate_request(&options).is_ok());
         assert_eq!(classify_error("ERROR: [youtube] x: Requested format is not available. Use --list-formats"), "no_format");
+    }
+
+    #[test]
+    fn every_quality_gets_its_own_file() {
+        let unavailable = ToolInfo { available: false, version: None, path: None, source: None, error: None };
+        let status = ToolStatus { yt_dlp: unavailable.clone(), ffmpeg: unavailable.clone(), deno: unavailable };
+        let after = |options: &DownloadRequest, name: &str| -> Vec<String> {
+            let args = download_args(options, Path::new("."), &status);
+            args.windows(2).filter(|pair| pair[0] == name).map(|pair| pair[1].clone()).collect()
+        };
+        let mut options = request();
+        options.codec = "auto".into();
+        options.quality = "1080".into();
+        assert_eq!(after(&options, "-o"), ["%(title).180B [%(id)s]%(sf_res& {}p|)s.%(ext)s"]);
+        assert_eq!(after(&options, "-S"), ["res:1080"]);
+        assert_eq!(after(&options, "--parse-metadata"), RESOLUTION_STEPS);
+        for (quality, sorted) in [("auto", false), ("best", false), ("4320", false), ("2160", true), ("720", true)] {
+            options.quality = quality.into();
+            assert_eq!(!after(&options, "-S").is_empty(), sorted, "{quality}");
+        }
+
+        // The same resolution in another codec is another file as well.
+        options.codec = "vp9".into();
+        assert_eq!(file_name(&options), "%(title).180B [%(id)s] VP9%(sf_res& {}p|)s.%(ext)s");
+        options.container = COMPATIBLE_MP4.into();
+        assert_eq!(file_name(&options), "%(title).180B [%(id)s] H.264%(sf_res& {}p|)s.%(ext)s");
+
+        options.mode = "audio".into();
+        assert_eq!(after(&options, "-o"), ["%(title).180B [%(id)s].%(ext)s"]);
+        assert!(after(&options, "--parse-metadata").is_empty());
+    }
+
+    #[test]
+    fn a_skipped_file_is_recognised() {
+        assert_eq!(skipped_file("[download] D:\\Videá\\a [x] 1080p.mp4 has already been downloaded"), Some("D:\\Videá\\a [x] 1080p.mp4"));
+        assert_eq!(skipped_file("[download] Destination: a.mp4"), None);
+        assert_eq!(skipped_file("[download] 100% of 1.00MiB"), None);
     }
 
     #[test]

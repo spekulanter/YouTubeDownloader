@@ -36,7 +36,7 @@ export function statusText(job: Job) {
     case "starting": return "Pripravujem…";
     case "processing": return "Spracúvam súbor";
     case "retrying": return "Skúšam znova";
-    case "completed": return "Hotovo";
+    case "completed": return job.alreadyThere ? "Už je v priečinku" : "Hotovo";
     case "cancelled": return "Zrušené";
     case "failed": return "Sťahovanie zlyhalo";
     case "interrupted": return "Prerušené";

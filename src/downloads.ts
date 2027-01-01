@@ -64,6 +64,7 @@ export function reduceJobs(jobs: Job[], action: JobAction): Job[] {
         message: payload.message ?? job.message,
         attempt: payload.attempt ?? job.attempt,
         filePath: payload.filePath ?? job.filePath,
+        alreadyThere: payload.alreadyThere || undefined,
         errorCode: payload.errorCode ?? undefined,
         error: payload.errorDetail ?? undefined,
       }));
@@ -128,8 +129,8 @@ export function toHistory(jobs: Job[]): HistoryItem[] {
   const kept = new Set(items.filter((job) => !isUnfinished(job)).slice(0, KEPT_IN_HISTORY));
   return items
     .filter((job) => isUnfinished(job) || kept.has(job))
-    .map(({ id, title, thumbnail, outputDir, status, createdAt, filePath, errorCode, error, request }) =>
-      ({ id, title, thumbnail, outputDir, status, createdAt, filePath, errorCode, error, request }));
+    .map(({ id, title, thumbnail, outputDir, status, createdAt, filePath, alreadyThere, errorCode, error, request }) =>
+      ({ id, title, thumbnail, outputDir, status, createdAt, filePath, alreadyThere, errorCode, error, request }));
 }
 
 /** Nothing runs when the app starts, so what was going on then was interrupted. */

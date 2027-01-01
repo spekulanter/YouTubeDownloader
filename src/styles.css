@@ -143,6 +143,7 @@ button:disabled { cursor: not-allowed; opacity: .52; }
 .queue-status b { color: var(--text); font-weight: 650; }
 .queue-item.completed .queue-status svg { color: #21a366; }.queue-item.failed .queue-status svg { color: var(--accent); }
 .queue-item .progress-track { margin: 9px 0 6px; }.queue-item .failure-detail { margin-top: 6px; }
+.queue-note { margin: 6px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
 .queue-actions { min-width: 76px; display: flex; justify-content: flex-end; }
 .cancel { background: transparent; color: var(--accent); font-size: 12px; font-weight: 650; }
 .progress-track { height: 6px; overflow: hidden; background: var(--surface-2); border-radius: 8px; }

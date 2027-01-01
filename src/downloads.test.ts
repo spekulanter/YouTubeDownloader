@@ -123,6 +123,11 @@ describe("the history", () => {
     expect(jobs[0]).toMatchObject({ status: "downloading", percent: 60 });
   });
 
+  it("remembers that the file was there before", () => {
+    const jobs = after([job("a", { status: "starting" })], { type: "progress", payload: { id: "a", status: "completed", filePath: "D:\\a 720p.mp4", alreadyThere: true } });
+    expect(fromHistory(JSON.stringify(toHistory(jobs)))[0]).toMatchObject({ status: "completed", alreadyThere: true });
+  });
+
   it("goes on with an interrupted one", () => {
     const loaded = fromHistory(JSON.stringify(toHistory([job("a", { status: "processing" }), job("b")])));
     const jobs = after(loaded, { type: "retried", id: "a", newId: "a2", createdAt: at }, { type: "retried", id: "b", newId: "b2", createdAt: at });
