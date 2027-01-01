@@ -77,4 +77,5 @@ jobs:
       - run: npm ci
       # The release profile without installers, so yt-dlp, Deno and FFmpeg are not needed.
       - name: Build the app
+        shell: bash # PowerShell swallows the first --
         run: npm run tauri:build -- --no-bundle -- --locked

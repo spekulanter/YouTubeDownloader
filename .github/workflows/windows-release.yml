@@ -1,5 +1,10 @@
 name: Windows release
 
+# A tag like v0.1.5 tests the app, builds the installers, tries them and publishes them as
+# a release. Every installed copy then offers that version by itself; a pre-release is never
+# offered. Write "(skúšobná)" after the date in CHANGELOG.md to publish a pre-release, and
+# untick "pre-release" on GitHub once it has proved itself.
+# A manual run does everything except publishing.
 on:
   workflow_dispatch:
   push:
@@ -11,25 +16,83 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: The tag, the app and the changelog name the same version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "A version is three numbers, not $version" }
+          $found = [ordered]@{
+            'package.json' = (Get-Content package.json -Raw | ConvertFrom-Json).version
+            'src-tauri/tauri.conf.json' = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+            'src-tauri/Cargo.toml' = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          }
+          foreach ($file in $found.Keys) { if ($found[$file] -ne $version) { throw "$file says $($found[$file]) but the tag is v$version" } }
+          ./scripts/release-notes.ps1 -Version $version | Out-Null
+
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - name: Install frontend dependencies
         run: npm ci
+      - name: Tests
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          npm test
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Download and verify runtime tools
         shell: powershell
         run: .\scripts\prepare-tools.ps1
       - name: Generate application icons
         run: npm run icon
       - name: Build MSI and NSIS installers
-        run: npm run tauri:build
-      - uses: actions/upload-artifact@v4
+        shell: bash # PowerShell swallows the first --
+        run: npm run tauri:build -- -- --locked
+      - name: Collect the files of the release
+        run: ./scripts/export-release.ps1 -OutputDirectory release
+      - name: Install, start, update over it, uninstall
+        run: ./scripts/try-installer.ps1 -Setup (Get-ChildItem release/*-setup.exe).FullName
+
+      - uses: actions/upload-artifact@v7
         with:
-          name: youtube-downloader-windows-installers
-          path: |
-            src-tauri/target/release/bundle/msi/*.msi
-            src-tauri/target/release/bundle/nsis/*-setup.exe
+          name: youtube-downloader-windows
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: youtube-downloader-windows
+          path: release
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $notes = ./scripts/release-notes.ps1 -Version $version
+          Set-Content notes.md $notes.Text -Encoding UTF8
+          $kind = if ($notes.Trial) { '--prerelease' } else { '--latest' }
+          $files = (Get-ChildItem release -File | Where-Object Name -NotLike '*-source.zip').FullName
+          gh release create $env:GITHUB_REF_NAME @files --verify-tag --title "YouTube Downloader $version" --notes-file notes.md $kind
+          if ($LASTEXITCODE -ne 0) { throw 'The release was not created' }

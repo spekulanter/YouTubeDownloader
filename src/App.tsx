@@ -24,11 +24,13 @@ import { backend } from "./api";
 import { CloseDialog } from "./components/CloseDialog";
 import { Queue } from "./components/Queue";
 import { TitleBar } from "./components/TitleBar";
+import { UpdateCard, UpdateSettings } from "./components/Update";
 import { isUnfinished } from "./downloads";
 import { errorText, statusText } from "./labels";
 import { useSettings } from "./settings";
 import { useTheme } from "./theme";
 import { useDownloads } from "./useDownloads";
+import { useUpdate } from "./useUpdate";
 import { isVideoLink } from "./youtube";
 import type {
   AudioFormat,
@@ -65,6 +67,7 @@ function App() {
   const [error, setError] = useState("");
   const [updating, setUpdating] = useState(false);
   const metadataGeneration = useRef(0);
+  const update = useUpdate(settings.checkUpdates);
 
   const { jobs, add, cancel, retry, retryInterrupted, hideFinished, clearHistory } = useDownloads(settings.parallel, setError);
   const history = jobs.filter((job) => !job.current).reverse();
@@ -181,6 +184,7 @@ function App() {
 
       <div className="content">
         <main>
+          <UpdateCard update={update} downloading={unfinished > 0} />
           {toolIssues.length > 0 && (
             <div className="notice warning">
               <AlertCircle size={18} />
@@ -219,6 +223,7 @@ function App() {
               <button className="text-button" onClick={updateYtDlp} disabled={updating || unfinished > 0 || !tools?.ytDlp.available}>
                 <RefreshCw className={updating ? "spin" : ""} size={15} /> Aktualizovať yt-dlp
               </button>
+              <UpdateSettings update={update} atStart={settings.checkUpdates} onAtStart={(checkUpdates) => changeSettings({ checkUpdates })} />
             </section>
           )}
 

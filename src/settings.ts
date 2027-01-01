@@ -17,6 +17,8 @@ export interface Settings {
   cookies: CookieBrowser;
   /** How many downloads run at the same time. */
   parallel: number;
+  /** Look for a newer version of the app at every start. */
+  checkUpdates: boolean;
 }
 
 export const defaultSettings: Settings = {
@@ -32,6 +34,7 @@ export const defaultSettings: Settings = {
   thumbnail: true,
   cookies: "none",
   parallel: 2,
+  checkUpdates: true,
 };
 
 const isBoolean = (value: unknown) => typeof value === "boolean";
@@ -52,6 +55,7 @@ const isValid: Record<keyof Settings, (value: unknown) => boolean> = {
   thumbnail: isBoolean,
   cookies: oneOf("none", "edge", "chrome", "firefox"),
   parallel: (value) => value === 1 || value === 2 || value === 3,
+  checkUpdates: isBoolean,
 };
 
 /** Every value is checked on its own: one bad value does not lose the others. */

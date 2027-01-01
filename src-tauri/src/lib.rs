@@ -1,4 +1,5 @@
 mod children;
+mod update;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -923,8 +924,10 @@ pub fn run() {
         .manage(KnownTools::default())
         .manage(YtDlpUse::default())
         .manage(PreviewState::default())
+        .manage(update::UpdateState::default())
         .setup(|app| {
             seed_bundled_tools(app.handle());
+            update::tidy(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -934,7 +937,10 @@ pub fn run() {
             cancel_download,
             open_folder,
             reveal_file,
-            update_yt_dlp
+            update_yt_dlp,
+            update::check_update,
+            update::install_update,
+            update::open_release_page
         ])
         .run(tauri::generate_context!())
         .expect("error while running StreamForge");

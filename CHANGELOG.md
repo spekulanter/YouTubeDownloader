@@ -1,0 +1,18 @@
+# Zmeny
+
+## [0.1.5] (pripravuje sa)
+
+### Nové
+- Fronta: naraz sa sťahujú 1 až 3 videá, ďalšie počkajú v poradí.
+- Appka si pamätá cieľový priečinok a všetky nastavenia.
+- Keď YouTube požiadavku dočasne odmietne, appka to sama skúsi znova.
+- Názov súboru končí rozlíšením, takže to isté video môžeš mať v 1080p aj 720p.
+- „MP4 kompatibilné“ s H.264 a AAC, ktoré prehrá aj televízor či starší počítač.
+- „Ukázať súbor“ otvorí Prieskumník s označeným súborom.
+- Vlastná horná lišta vo farbe appky, v svetlom aj tmavom režime.
+- Appka upozorní na novú verziu a sama sa aktualizuje.
+
+### Opravené
+- Zatvorenie okna počas sťahovania ukončí aj yt-dlp. Prerušené videá sa dajú obnoviť z histórie.
+- Zvislé videá a filmy so širokým obrazom sa sťahujú v kvalite, ktorú si vybral.
+- Odkazy z YouTube Music sa načítajú samy.

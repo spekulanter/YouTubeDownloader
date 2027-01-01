@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { DownloadRequest, ToolStatus, VideoMetadata } from "./types";
+import type { DownloadRequest, ToolStatus, UpdateInfo, VideoMetadata } from "./types";
 
 export const backend = {
   getToolStatus: () => invoke<ToolStatus>("get_tool_status"),
@@ -11,4 +11,8 @@ export const backend = {
   /** False when the file is gone and only its folder was opened. */
   revealFile: (path: string, folder: string) => invoke<boolean>("reveal_file", { path, folder }),
   updateYtDlp: () => invoke<string>("update_yt_dlp"),
+  checkUpdate: () => invoke<UpdateInfo>("check_update"),
+  /** Ends the app when all goes well. */
+  installUpdate: () => invoke<void>("install_update"),
+  openReleasePage: () => invoke<void>("open_release_page"),
 };
