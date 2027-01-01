@@ -11,6 +11,7 @@ export interface Job extends HistoryItem {
   speed?: string;
   eta?: string;
   message?: string;
+  attempt?: string;
 }
 
 export type JobAction =
@@ -25,7 +26,7 @@ export type JobAction =
   | { type: "historyCleared" };
 
 export const isRunning = (job: { status: JobStatus }) =>
-  job.status === "starting" || job.status === "downloading" || job.status === "processing";
+  ["starting", "downloading", "processing", "retrying"].includes(job.status);
 export const isUnfinished = (job: { status: JobStatus }) => job.status === "queued" || isRunning(job);
 
 export function newJob(request: DownloadRequest, video: { title: string; thumbnail?: string }, createdAt: string): Job {
@@ -59,6 +60,7 @@ export function reduceJobs(jobs: Job[], action: JobAction): Job[] {
         speed: payload.speed ?? job.speed,
         eta: payload.eta ?? job.eta,
         message: payload.message ?? job.message,
+        attempt: payload.attempt ?? job.attempt,
         filePath: payload.filePath ?? job.filePath,
         errorCode: payload.errorCode ?? undefined,
         error: payload.errorDetail ?? undefined,

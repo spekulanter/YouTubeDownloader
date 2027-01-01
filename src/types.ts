@@ -46,7 +46,7 @@ export interface DownloadRequest {
 
 export interface DownloadProgress {
   id: string;
-  status: "starting" | "downloading" | "processing" | "completed" | "cancelled" | "failed";
+  status: "starting" | "downloading" | "processing" | "retrying" | "completed" | "cancelled" | "failed";
   percent?: number;
   speed?: string;
   eta?: string;
@@ -54,6 +54,8 @@ export interface DownloadProgress {
   filePath?: string;
   errorCode?: string;
   errorDetail?: string;
+  /** Which try this is, such as 2/4. Missing for the first one. */
+  attempt?: string;
 }
 
 /** A download also waits in the queue, and one that was going on when the app ended was interrupted. */

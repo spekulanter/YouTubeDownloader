@@ -71,6 +71,16 @@ describe("a job", () => {
     expect(one).toMatchObject({ status: "processing", percent: 40, speed: "4MiB/s", eta: "00:10" });
   });
 
+  it("keeps its place while it is tried again, and knows which try it is", () => {
+    const jobs = after([job("a", { status: "downloading", percent: 30 }), job("b")],
+      { type: "progress", payload: JSON.parse('{"id":"a","status":"retrying","message":"403","attempt":"2/4","percent":null}') });
+    expect(jobs[0]).toMatchObject({ status: "retrying", message: "403", attempt: "2/4", percent: 30 });
+    expect(nextToStart(jobs, 1)).toEqual([]);
+    const [one] = after(jobs, { type: "progress", payload: JSON.parse('{"id":"a","status":"downloading","percent":35,"attempt":null}') });
+    expect(one.attempt).toBe("2/4");
+    expect(fromHistory(JSON.stringify(toHistory(jobs)))[0]).toMatchObject({ status: "interrupted" });
+  });
+
   it("ends at once when it only waits, and asks the backend when it runs", () => {
     const jobs = after([job("a", { status: "downloading" }), job("b")], { type: "cancelled", id: "a" }, { type: "cancelled", id: "b" });
     expect(jobs[0]).toMatchObject({ status: "downloading", cancelling: true });

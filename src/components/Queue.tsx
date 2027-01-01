@@ -4,7 +4,9 @@ import { isRunning, isUnfinished, queueOrder, type Job } from "../downloads";
 import type { DownloadRequest } from "../types";
 
 const errorMessages: Record<string, string> = {
-  forbidden: "YouTube odmietol požiadavku (403). Skontroluj aktualizáciu yt-dlp, prihlásenie a sieť.",
+  forbidden: "YouTube odmietol požiadavku (403) aj pri opakovaných pokusoch. Skús to neskôr alebo v rozšírených nastaveniach vyber prehliadač, v ktorom si prihlásený.",
+  bot_check: "YouTube požiadavku dočasne odmieta, lebo si overuje, či nejde o robota. Skús to neskôr alebo v rozšírených nastaveniach vyber prehliadač, v ktorom si prihlásený.",
+  network: "Spojenie s YouTube zlyhalo aj pri opakovaných pokusoch. Skontroluj internet a skús to znova.",
   age_restricted: "Video je vekovo obmedzené. Použi cookies z vlastného prihláseného prehliadača.",
   login_required: "Video vyžaduje prihlásenie. Zvoľ svoj prehliadač v rozšírených možnostiach.",
   cookies_required: "Relácia alebo cookies nie sú dostupné. Prihlás sa v prehliadači a skús ho vybrať.",
@@ -28,6 +30,7 @@ function statusText(job: Job) {
     case "queued": return "Čaká vo fronte";
     case "starting": return "Pripravujem…";
     case "processing": return "Spracúvam súbor";
+    case "retrying": return "Skúšam znova";
     case "completed": return "Hotovo";
     case "cancelled": return "Zrušené";
     case "failed": return "Sťahovanie zlyhalo";
@@ -88,7 +91,7 @@ export function Queue({ jobs, parallel, onParallel, onCancel, onRetry, onOpenFol
           {job.thumbnail ? <img src={job.thumbnail} alt="" /> : <div className="history-placeholder"><FileVideo2 size={18} /></div>}
           <div className="queue-copy">
             <strong title={job.title}>{job.title}</strong>
-            <span className="queue-status"><StatusIcon job={job} /> <b>{statusText(job)}</b>{job.request && ` · ${describe(job.request)}`}</span>
+            <span className="queue-status"><StatusIcon job={job} /> <b>{statusText(job)}</b>{isRunning(job) && job.attempt && ` · pokus ${job.attempt}`}{job.request && ` · ${describe(job.request)}`}</span>
             {isRunning(job) && (
               <>
                 <div className="progress-track" role="progressbar" aria-label={job.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(job.percent ?? 0)}>
@@ -96,7 +99,7 @@ export function Queue({ jobs, parallel, onParallel, onCancel, onRetry, onOpenFol
                 </div>
                 <div className="progress-meta">
                   <b>{Math.round(job.percent ?? 0)} %</b>
-                  <span>{job.status === "downloading" ? job.speed : ""}</span>
+                  <span>{job.status === "downloading" ? job.speed : job.status === "retrying" ? job.message : ""}</span>
                   <span>{job.status === "downloading" && job.eta ? `ETA ${job.eta}` : ""}</span>
                 </div>
               </>

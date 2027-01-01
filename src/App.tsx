@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   AlertCircle,
@@ -49,6 +50,7 @@ function App() {
   const [url, setUrl] = useState("");
   const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
   const [loadingMetadata, setLoadingMetadata] = useState(false);
+  const [previewAttempt, setPreviewAttempt] = useState("");
   const [settings, changeSettings] = useSettings();
   const {
     outputDir, mode, quality, container, audioFormat, codec,
@@ -66,6 +68,10 @@ function App() {
 
   useEffect(() => {
     backend.getToolStatus().then(setTools).catch((e) => setError(String(e)));
+    const stop = listen<string>("preview-attempt", ({ payload }) => setPreviewAttempt(payload));
+    return () => {
+      stop.then((unlisten) => unlisten()).catch(() => undefined);
+    };
   }, []);
 
   useEffect(() => {
@@ -90,6 +96,7 @@ function App() {
     if (!url.trim()) return;
     const generation = ++metadataGeneration.current;
     setLoadingMetadata(true);
+    setPreviewAttempt("");
     setError("");
     setMetadata(null);
     try {
@@ -215,7 +222,10 @@ function App() {
 
         {loadingMetadata && (
           <section className="video-card skeleton-card">
-            <div className="skeleton thumb" /><div className="skeleton-lines"><i /><i /><i /></div>
+            <div className="skeleton thumb" />
+            <div className="skeleton-lines"><i /><i /><i />
+              {previewAttempt && <span role="status">YouTube požiadavku odmietol, skúšam znova (pokus {previewAttempt})…</span>}
+            </div>
           </section>
         )}
 

@@ -4,7 +4,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -13,6 +14,11 @@ use url::Url;
 
 const PROGRESS_PREFIX: &str = "__SF_PROGRESS__";
 const FILE_PREFIX: &str = "__SF_FILE__";
+/// YouTube now and then refuses a request it accepts a moment later, sometimes twice in
+/// a row. These are the pauses before the second, third and fourth try, in seconds.
+const DOWNLOAD_PAUSES: [u64; 3] = [2, 6, 15];
+/// Somebody waits for the preview, so it is asked for again sooner.
+const PREVIEW_PAUSES: [u64; 3] = [1, 3, 6];
 
 fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
@@ -25,11 +31,13 @@ fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
 #[derive(Default)]
 struct DownloadState(Mutex<HashMap<String, ActiveJob>>);
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct ActiveJob {
-    /// None until yt-dlp runs.
+    /// None while yt-dlp does not run: at the start and between two tries.
     pid: Option<u32>,
     cancelled: bool,
+    /// Ends the pause between two tries when the job is cancelled.
+    wake: Arc<tokio::sync::Notify>,
 }
 
 impl DownloadState {
@@ -63,7 +71,23 @@ impl DownloadState {
         let mut jobs = self.jobs();
         let job = jobs.get_mut(id).ok_or_else(|| "Sťahovanie už nie je aktívne.".to_string())?;
         job.cancelled = true;
+        job.wake.notify_one();
         Ok(job.pid)
+    }
+
+    /// The process ended. Its number may belong to another program from now on.
+    fn stopped(&self, id: &str) {
+        if let Some(job) = self.jobs().get_mut(id) {
+            job.pid = None;
+        }
+    }
+
+    /// Wait before the next try. False means the job was cancelled.
+    async fn pause(&self, id: &str, time: Duration) -> bool {
+        let wake = self.jobs().get(id).map(|job| job.wake.clone());
+        let Some(wake) = wake else { return false };
+        let _ = tokio::time::timeout(time, wake.notified()).await;
+        !self.is_cancelled(id)
     }
 
     fn is_cancelled(&self, id: &str) -> bool {
@@ -75,6 +99,15 @@ impl DownloadState {
         self.jobs().remove(id).is_some_and(|job| job.cancelled)
     }
 }
+
+/// Whoever runs yt-dlp holds this for reading. An update replaces the program file, so it
+/// needs the lock for writing: nothing runs then and nothing starts.
+#[derive(Default)]
+struct YtDlpUse(tokio::sync::RwLock<()>);
+
+/// Counts the previews that were asked for. Only the last one is still wanted.
+#[derive(Default)]
+struct PreviewState(AtomicU64);
 
 /// How one run of yt-dlp ended.
 enum Outcome {
@@ -124,6 +157,8 @@ struct ProgressPayload {
     file_path: Option<String>,
     error_code: Option<String>,
     error_detail: Option<String>,
+    /// Which try this is, such as 2/4. Nothing for the first one.
+    attempt: Option<String>,
 }
 
 impl ProgressPayload {
@@ -138,8 +173,14 @@ impl ProgressPayload {
             file_path: None,
             error_code: None,
             error_detail: None,
+            attempt: None,
         }
     }
+}
+
+/// `tried` is how many pauses there were already.
+fn attempt_label(tried: usize, pauses: &[u64]) -> Option<String> {
+    (tried > 0).then(|| format!("{}/{}", tried + 1, pauses.len() + 1))
 }
 
 #[derive(Clone, Serialize)]
@@ -347,10 +388,43 @@ async fn get_tool_status(app: AppHandle) -> Result<ToolStatus, String> {
 }
 
 #[tauri::command]
-async fn get_metadata(app: AppHandle, url: String, cookies_from_browser: String) -> Result<VideoMetadata, String> {
+async fn get_metadata(app: AppHandle, previews: State<'_, PreviewState>, url: String, cookies_from_browser: String) -> Result<VideoMetadata, String> {
     let safe_url = validate_youtube_url(&url)?;
     validate_choice(&cookies_from_browser, &["none", "edge", "chrome", "firefox"], "prehliadač")?;
-    let status = tool_status(&app).await;
+    let this = previews.0.fetch_add(1, Ordering::Relaxed) + 1;
+    for (tried, pause) in PREVIEW_PAUSES.iter().enumerate() {
+        match read_metadata(&app, &safe_url, &cookies_from_browser).await {
+            Err(Refusal { code, .. }) if is_temporary(code) => {}
+            ended => return ended.map_err(|refusal| refusal.text),
+        }
+        let still_wanted = || previews.0.load(Ordering::Relaxed) == this;
+        if still_wanted() {
+            app.emit("preview-attempt", attempt_label(tried + 1, &PREVIEW_PAUSES)).ok();
+            tokio::time::sleep(Duration::from_secs(*pause)).await;
+        }
+        if !still_wanted() {
+            return Err("Medzitým bol zadaný iný odkaz.".into());
+        }
+    }
+    read_metadata(&app, &safe_url, &cookies_from_browser).await.map_err(|refusal| refusal.text)
+}
+
+/// Why there is no preview. An empty code is trouble on this computer.
+struct Refusal {
+    code: &'static str,
+    text: String,
+}
+
+impl From<String> for Refusal {
+    fn from(text: String) -> Self {
+        Self { code: "", text }
+    }
+}
+
+async fn read_metadata(app: &AppHandle, safe_url: &str, cookies_from_browser: &str) -> Result<VideoMetadata, Refusal> {
+    let yt_dlp_use = app.state::<YtDlpUse>();
+    let _running = yt_dlp_use.0.read().await;
+    let status = tool_status(app).await;
     let yt_dlp = status.yt_dlp.path.clone().ok_or_else(|| "yt-dlp sa nenašiel. Spusti scripts/prepare-tools.ps1 alebo ho pridaj do PATH.".to_string())?;
     let mut args = vec![
         "--no-config".into(),
@@ -362,13 +436,13 @@ async fn get_metadata(app: AppHandle, url: String, cookies_from_browser: String)
         "--no-warnings".into(),
     ];
     add_runtime_args(&mut args, &status);
-    add_cookie_args(&mut args, &cookies_from_browser);
-    args.push(safe_url);
+    add_cookie_args(&mut args, cookies_from_browser);
+    args.push(safe_url.to_owned());
     let output = hidden_command(yt_dlp).args(args).stdin(Stdio::null()).kill_on_drop(true).output().await.map_err(|e| format!("Nepodarilo sa spustiť yt-dlp: {e}"))?;
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let code = classify_error(&detail);
-        return Err(format!("{}: {}", friendly_error(code), last_meaningful_line(&detail)));
+        return Err(Refusal { code, text: format!("{}: {}", friendly_error(code), error_line(&detail)) });
     }
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).map_err(|e| format!("Neplatná odpoveď yt-dlp: {e}"))?;
     Ok(VideoMetadata {
@@ -377,7 +451,7 @@ async fn get_metadata(app: AppHandle, url: String, cookies_from_browser: String)
         uploader: value.get("uploader").and_then(|v| v.as_str()).map(str::to_string),
         thumbnail: value.get("thumbnail").and_then(|v| v.as_str()).map(str::to_string),
         duration: value.get("duration").and_then(|v| v.as_f64()),
-        webpage_url: value.get("webpage_url").and_then(|v| v.as_str()).unwrap_or(&url).to_string(),
+        webpage_url: value.get("webpage_url").and_then(|v| v.as_str()).unwrap_or(safe_url).to_string(),
         is_live: value.get("is_live").and_then(|v| v.as_bool()).unwrap_or(false),
     })
 }
@@ -481,7 +555,7 @@ fn parse_progress(id: &str, line: &str) -> Option<ProgressPayload> {
     let eta = fields.next().map(str::trim).filter(|v| !v.is_empty() && *v != "NA").map(str::to_string);
     Some(ProgressPayload {
         id: id.to_owned(), status: "downloading".into(), percent, speed, eta,
-        message: None, file_path: None, error_code: None, error_detail: None,
+        message: None, file_path: None, error_code: None, error_detail: None, attempt: None,
     })
 }
 
@@ -489,7 +563,7 @@ fn parse_progress(id: &str, line: &str) -> Option<ProgressPayload> {
 async fn start_download(app: AppHandle, state: State<'_, DownloadState>, request: DownloadRequest) -> Result<(), String> {
     let output = validate_request(&request)?;
     state.begin(&request.id)?;
-    let ended = run_download(&app, &state, &request, &output).await;
+    let ended = download_with_retries(&app, &state, &request, &output).await;
     let payload = if state.finish(&request.id) {
         ProgressPayload::status(&request.id, "cancelled", "Sťahovanie bolo zrušené.")
     } else {
@@ -502,7 +576,7 @@ async fn start_download(app: AppHandle, state: State<'_, DownloadState>, request
             }
             Outcome::Failed { code, detail } => ProgressPayload {
                 id: request.id, status: "failed".into(), percent: None, speed: None, eta: None,
-                message: None, file_path: None, error_code: Some(code), error_detail: Some(detail),
+                message: None, file_path: None, error_code: Some(code), error_detail: Some(detail), attempt: None,
             },
         }
     };
@@ -510,8 +584,42 @@ async fn start_download(app: AppHandle, state: State<'_, DownloadState>, request
     Ok(())
 }
 
-async fn run_download(app: &AppHandle, state: &DownloadState, request: &DownloadRequest, output: &Path) -> Result<Outcome, String> {
-    app.emit("download-progress", ProgressPayload::status(&request.id, "starting", "Pripravujem yt-dlp…")).ok();
+/// Every try asks YouTube for new addresses; yt-dlp goes on with what it has already.
+async fn download_with_retries(app: &AppHandle, state: &DownloadState, request: &DownloadRequest, output: &Path) -> Result<Outcome, String> {
+    for (tried, pause) in DOWNLOAD_PAUSES.iter().enumerate() {
+        let ended = run_download(app, state, request, output, tried).await?;
+        let Outcome::Failed { code, .. } = &ended else { return Ok(ended) };
+        if !is_temporary(code) || state.is_cancelled(&request.id) {
+            return Ok(ended);
+        }
+        let waiting = |message: &str| {
+            let mut payload = ProgressPayload::status(&request.id, "retrying", message);
+            payload.attempt = attempt_label(tried + 1, &DOWNLOAD_PAUSES);
+            app.emit("download-progress", payload).ok();
+        };
+        waiting(friendly_error(code));
+        if !state.pause(&request.id, Duration::from_secs(*pause)).await {
+            return Ok(ended);
+        }
+        // An outdated yt-dlp is the usual reason for a 403 that does not go away.
+        if code == "forbidden" && tried + 1 == DOWNLOAD_PAUSES.len() {
+            let yt_dlp_use = app.state::<YtDlpUse>();
+            let free = yt_dlp_use.0.try_write();
+            if let Ok(_alone) = free {
+                waiting("Aktualizujem yt-dlp");
+                let _ = replace_yt_dlp(app).await;
+            }
+        }
+    }
+    run_download(app, state, request, output, DOWNLOAD_PAUSES.len()).await
+}
+
+async fn run_download(app: &AppHandle, state: &DownloadState, request: &DownloadRequest, output: &Path, tried: usize) -> Result<Outcome, String> {
+    let mut starting = ProgressPayload::status(&request.id, "starting", "Pripravujem yt-dlp…");
+    starting.attempt = attempt_label(tried, &DOWNLOAD_PAUSES);
+    app.emit("download-progress", starting).ok();
+    let yt_dlp_use = app.state::<YtDlpUse>();
+    let _running = yt_dlp_use.0.read().await;
     let status = tool_status(app).await;
     let Some(yt_dlp) = status.yt_dlp.path.clone() else {
         return Err("yt-dlp sa nenašiel. Spusti scripts/prepare-tools.ps1 alebo ho pridaj do PATH.".into());
@@ -574,12 +682,13 @@ async fn run_download(app: &AppHandle, state: &DownloadState, request: &Download
     });
 
     let exit = child.wait().await.map_err(|e| format!("Čakanie na yt-dlp zlyhalo: {e}"))?;
+    state.stopped(&request.id);
     let final_file = stdout_task.await.unwrap_or(None);
     let error_text = stderr_task.await.unwrap_or_else(|_| "Výstup chybového kanála nie je dostupný.".into());
     if exit.success() {
         Ok(Outcome::Completed(final_file))
     } else {
-        Ok(Outcome::Failed { code: classify_error(&error_text).to_string(), detail: last_meaningful_line(&error_text) })
+        Ok(Outcome::Failed { code: classify_error(&error_text).to_string(), detail: error_line(&error_text) })
     }
 }
 
@@ -626,7 +735,14 @@ async fn update_yt_dlp(app: AppHandle) -> Result<String, String> {
     if !app.state::<DownloadState>().jobs().is_empty() {
         return Err("Aktualizácia nie je dostupná počas sťahovania.".into());
     }
-    let info = inspect_tool(&app, "STREAMFORGE_YTDLP", "yt-dlp.exe", "yt-dlp", "--version").await;
+    let yt_dlp_use = app.state::<YtDlpUse>();
+    let _alone = yt_dlp_use.0.write().await;
+    replace_yt_dlp(&app).await
+}
+
+/// Let yt-dlp update itself. The caller holds `YtDlpUse` for writing.
+async fn replace_yt_dlp(app: &AppHandle) -> Result<String, String> {
+    let info = inspect_tool(app, "STREAMFORGE_YTDLP", "yt-dlp.exe", "yt-dlp", "--version").await;
     let path = info.path.ok_or_else(|| "yt-dlp sa nenašiel.".to_string())?;
     let output = hidden_command(path).args(["--no-config", "--encoding", "utf-8", "--update-to", "stable"]).stdin(Stdio::null()).output().await.map_err(|e| format!("Aktualizácia sa nedá spustiť: {e}"))?;
     *app.state::<KnownTools>().0.lock().await = None;
@@ -634,17 +750,41 @@ async fn update_yt_dlp(app: AppHandle) -> Result<String, String> {
     if output.status.success() { Ok(text.trim().to_string()) } else { Err(format!("Aktualizácia zlyhala: {}", last_meaningful_line(&text))) }
 }
 
-fn classify_error(detail: &str) -> &'static str {
-    let lower = detail.to_ascii_lowercase();
-    if lower.contains("po token") || lower.contains("proof of origin") { "po_token" }
-    else if lower.contains("age-restricted") || lower.contains("age restricted") || lower.contains("confirm your age") { "age_restricted" }
-    else if lower.contains("sign in") || lower.contains("login required") || lower.contains("members-only") || lower.contains("private video") { "login_required" }
-    else if lower.contains("cookie") { "cookies_required" }
-    else if lower.contains("403") || lower.contains("forbidden") { "forbidden" }
-    else if lower.contains("ffmpeg") && (lower.contains("not found") || lower.contains("not installed")) { "missing_ffmpeg" }
-    else if lower.contains("javascript runtime") || lower.contains("no supported javascript") || lower.contains("deno") && lower.contains("not found") { "missing_js_runtime" }
-    else if lower.contains("unsupported url") || lower.contains("invalid url") { "unsupported" }
+/// What went wrong, told by the error itself. yt-dlp also prints warnings, and a common one
+/// about PO Tokens would hide the real reason.
+fn classify_error(text: &str) -> &'static str {
+    match classify_line(&error_line(text)) {
+        "unknown" => match classify_line(text) {
+            code @ ("missing_ffmpeg" | "missing_js_runtime") => code,
+            _ => "unknown",
+        },
+        code => code,
+    }
+}
+
+fn classify_line(line: &str) -> &'static str {
+    let lower = line.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+    if has(&["not a bot", "http error 429", "too many requests", "page needs to be reloaded"]) { "bot_check" }
+    else if has(&["po token", "proof of origin"]) { "po_token" }
+    else if has(&["age-restricted", "age restricted", "confirm your age"]) { "age_restricted" }
+    else if has(&["sign in", "login required", "members-only", "private video"]) { "login_required" }
+    else if has(&["cookie"]) { "cookies_required" }
+    else if has(&["http error 403", "forbidden"]) { "forbidden" }
+    else if has(&["ffmpeg"]) && has(&["not found", "not installed"]) { "missing_ffmpeg" }
+    else if has(&["javascript runtime", "no supported javascript"]) || has(&["deno"]) && has(&["not found"]) { "missing_js_runtime" }
+    else if has(&["unsupported url", "invalid url"]) { "unsupported" }
+    else if has(&[
+        "timed out", "getaddrinfo", "failed to resolve", "network is unreachable", "unable to connect", "connection reset",
+        "connection aborted", "connection refused", "connection broken", "remote end closed", "incompleteread",
+        "winerror 10054", "winerror 10060", "http error 500", "http error 502", "http error 503", "http error 504",
+    ]) { "network" }
     else { "unknown" }
+}
+
+/// The same request may well succeed in a moment.
+fn is_temporary(code: &str) -> bool {
+    matches!(code, "forbidden" | "bot_check" | "network")
 }
 
 fn is_processing_line(line: &str) -> bool {
@@ -658,11 +798,19 @@ fn friendly_error(code: &str) -> &'static str {
         "login_required" => "Video vyžaduje prihlásenie",
         "cookies_required" => "Cookies nie sú dostupné",
         "forbidden" => "YouTube odmietol požiadavku (403)",
+        "bot_check" => "YouTube požiadavku dočasne odmietol",
+        "network" => "Spojenie s YouTube zlyhalo",
         "missing_ffmpeg" => "FFmpeg sa nenašiel",
         "missing_js_runtime" => "Chýba JavaScript runtime/Deno",
         "unsupported" => "Odkaz nie je podporovaný",
         _ => "yt-dlp vrátil chybu",
     }
+}
+
+/// The last error of yt-dlp, or its last line when there is none.
+fn error_line(text: &str) -> String {
+    let error = text.lines().rev().find(|line| line.trim_start().starts_with("ERROR:"));
+    last_meaningful_line(error.unwrap_or(text))
 }
 
 fn last_meaningful_line(value: &str) -> String {
@@ -675,6 +823,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(DownloadState::default())
         .manage(KnownTools::default())
+        .manage(YtDlpUse::default())
+        .manage(PreviewState::default())
         .setup(|app| {
             seed_bundled_tools(app.handle());
             Ok(())
@@ -798,6 +948,65 @@ mod tests {
         assert_eq!(classify_error("HTTP Error 403: Forbidden"), "forbidden");
         assert_eq!(classify_error("Sign in to confirm your age"), "age_restricted");
         assert_eq!(classify_error("A PO Token is required"), "po_token");
+        assert_eq!(classify_error("ERROR: [youtube] x: Private video. Sign in if you've been granted access"), "login_required");
+    }
+
+    #[test]
+    fn only_passing_trouble_is_tried_again() {
+        for text in [
+            "ERROR: unable to download video data: HTTP Error 403: Forbidden",
+            "ERROR: [youtube] aqz-KE-bpKQ: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication",
+            "ERROR: [youtube] x: Unable to download API page: HTTP Error 429: Too Many Requests",
+            "ERROR: [youtube] x: The page needs to be reloaded.",
+            "ERROR: [youtube] x: Unable to download webpage: [Errno 11001] getaddrinfo failed",
+            "ERROR: [download] Got error: The read operation timed out",
+        ] {
+            assert!(is_temporary(classify_error(text)), "{text}");
+        }
+        for text in [
+            "ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users.",
+            "ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video",
+            "ERROR: [youtube] x: This video is unavailable",
+            "ERROR: Could not copy Chrome cookie database",
+            "ERROR: [youtube] x: Requested format is not available",
+            "ERROR: Postprocessing: ffprobe and ffmpeg not found",
+            "ERROR: unable to write data: [Errno 28] No space left on device",
+        ] {
+            assert!(!is_temporary(classify_error(text)), "{text}");
+        }
+    }
+
+    #[test]
+    fn warnings_do_not_hide_the_error() {
+        let text = "WARNING: [youtube] x: ios client https formats require a GVS PO Token which was not provided\n\
+            ERROR: unable to download video data: HTTP Error 403: Forbidden\nDestination: 403.mp4\n";
+        assert_eq!(classify_error(text), "forbidden");
+        assert_eq!(error_line(text), "ERROR: unable to download video data: HTTP Error 403: Forbidden");
+        let text = "WARNING: [youtube] No supported JavaScript runtime could be found\nERROR: [youtube] x: Requested format is not available";
+        assert_eq!(classify_error(text), "missing_js_runtime");
+    }
+
+    #[test]
+    fn tries_are_counted_from_the_second_one() {
+        let labels: Vec<_> = (0..=3).map(|tried| attempt_label(tried, &DOWNLOAD_PAUSES)).collect();
+        assert_eq!(labels, [None, Some("2/4".into()), Some("3/4".into()), Some("4/4".into())]);
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn the_pause_between_tries_ends_when_the_job_is_cancelled() {
+        let state = DownloadState::default();
+        state.begin("job").unwrap();
+        state.runs_as("job", 11);
+        state.stopped("job");
+        assert!(state.pause("job", Duration::from_secs(15)).await);
+        let start = tokio::time::Instant::now();
+        let (went_on, process) = tokio::join!(state.pause("job", Duration::from_secs(15)), async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            state.cancel("job").unwrap()
+        });
+        assert!(!went_on);
+        assert_eq!(process, None);
+        assert_eq!(start.elapsed(), Duration::from_secs(1));
     }
 
     #[test]
