@@ -1,7 +1,8 @@
 name: CI
 
-# Every push and pull request is tested and built. Installers are made by the
-# "Windows release" workflow, for a tag or a manual run.
+# Every push and pull request is tested and built. The installers for Windows are made by the
+# "Windows release" workflow, for a tag or a manual run. The disk image for macOS is made
+# here, because only a Mac can tell whether it works.
 on:
   push:
     branches: ["**"]
@@ -79,3 +80,52 @@ jobs:
       - name: Build the app
         shell: bash # PowerShell swallows the first --
         run: npm run tauri:build -- --no-bundle -- --locked
+
+  mac:
+    name: macOS app
+    runs-on: macos-latest # Apple Silicon
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            src-tauri/target
+          key: mac-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - run: npm ci
+      - name: Tests
+        working-directory: src-tauri
+        run: cargo test --locked
+      - name: Download and verify runtime tools
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./scripts/prepare-tools.ps1
+      - name: Build the disk image
+        run: npm run tauri:build -- -- --locked
+      - name: Collect the files
+        run: bash scripts/export-mac.sh release
+      - name: Install, start, quit and crash it
+        run: bash scripts/try-mac.sh release/*.dmg pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-macos
+          path: pictures/*
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: youtube-downloader-macos
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14

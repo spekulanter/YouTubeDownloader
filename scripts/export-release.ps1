@@ -42,7 +42,7 @@ New-Item -ItemType Directory -Path (Join-Path $source 'src-tauri') -Force | Out-
 foreach ($entry in @('src','scripts','assets','.github','package.json','package-lock.json','index.html','tsconfig.json','tsconfig.node.json','vite.config.ts','.gitignore','README.md','ARCHITECTURE.md','CHANGELOG.md','THIRD_PARTY_NOTICES.md')) {
     Copy-Item -LiteralPath (Join-Path $project $entry) -Destination $source -Recurse
 }
-foreach ($entry in @('src','icons','capabilities','nsis','Cargo.toml','Cargo.lock','build.rs','tauri.conf.json')) {
+foreach ($entry in @('src','icons','capabilities','nsis','Cargo.toml','Cargo.lock','build.rs','tauri.conf.json','tauri.macos.conf.json','Info.plist')) {
     Copy-Item -LiteralPath (Join-Path $project "src-tauri\$entry") -Destination (Join-Path $source 'src-tauri') -Recurse
 }
 New-Item -ItemType Directory -Path (Join-Path $source 'src-tauri\resources\tools') -Force | Out-Null
