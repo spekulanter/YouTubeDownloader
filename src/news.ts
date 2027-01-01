@@ -19,8 +19,8 @@ function summary(batch: Job[]): News {
 }
 
 /**
- * What changed is worth telling when the whole queue is done, or at once when one fails and
- * the others go on. `batch` holds what ended since the queue was empty; what was cancelled
+ * What changed is worth telling when the whole queue is done, or at once when the first one
+ * fails and the others go on. `batch` holds what ended since the queue was empty; what was cancelled
  * is no news.
  */
 export function follow(batch: Job[], before: Job[], now: Job[]): { batch: Job[]; news?: News } {
@@ -29,7 +29,8 @@ export function follow(batch: Job[], before: Job[], now: Job[]): { batch: Job[];
   const all = [...batch, ...ended];
   if (!now.some(isUnfinished)) return { batch: [], news: all.length > 0 ? summary(all) : undefined };
   const failed = ended.filter((job) => job.status === "failed");
-  return { batch: all, news: failed.length > 0 ? summary(failed) : undefined };
+  const told = batch.some((job) => job.status === "failed");
+  return { batch: all, news: failed.length > 0 && !told ? summary(failed) : undefined };
 }
 
 /** How much of the whole queue is done, from 0 to 100; null when nothing is going on. */

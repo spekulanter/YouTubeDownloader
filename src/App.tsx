@@ -12,6 +12,7 @@ import {
   FolderOpen,
   History,
   Image,
+  ListVideo,
   LoaderCircle,
   Moon,
   RefreshCw,
@@ -24,42 +25,38 @@ import {
 import { backend } from "./api";
 import { CheckRow } from "./components/CheckRow";
 import { CloseDialog } from "./components/CloseDialog";
+import { PlaylistCard } from "./components/PlaylistCard";
 import { Queue } from "./components/Queue";
 import { TitleBar } from "./components/TitleBar";
 import { UpdateCard, UpdateSettings } from "./components/Update";
 import { isUpdateDue, planUpdate } from "./daily";
 import { isUnfinished } from "./downloads";
-import { errorText, statusText } from "./labels";
+import { errorText, formatDuration, statusText } from "./labels";
 import { useSettings } from "./settings";
 import { useTheme } from "./theme";
 import { useCopiedLink } from "./useCopiedLink";
 import { useDownloads } from "./useDownloads";
 import { useNews } from "./useNews";
 import { useUpdate } from "./useUpdate";
-import { isVideoLink } from "./youtube";
+import { isVideoLink, playlistIn } from "./youtube";
 import type {
   AudioFormat,
   Codec,
   CookieBrowser,
   HistoryItem,
+  Playlist,
   Quality,
   ToolStatus,
   VideoContainer,
   VideoMetadata,
 } from "./types";
 
-function formatDuration(seconds?: number) {
-  if (!seconds) return "—";
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
-}
-
 function App() {
   const { theme, toggleTheme } = useTheme();
   const [url, setUrl] = useState("");
   const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
+  const [playlist, setPlaylist] = useState<Playlist | null>(null);
+  const [selected, setSelected] = useState(new Set<string>());
   const [loadingMetadata, setLoadingMetadata] = useState(false);
   const [previewAttempt, setPreviewAttempt] = useState("");
   const [settings, changeSettings] = useSettings();
@@ -76,7 +73,7 @@ function App() {
   const copied = useCopiedLink(url, settings.offerCopied);
   const started = useRef(false);
 
-  const { jobs, add, cancel, retry, retryInterrupted, hideFinished, clearHistory } = useDownloads(settings.parallel, setError);
+  const { jobs, add, cancel, cancelAll, retry, retryInterrupted, hideFinished, clearHistory } = useDownloads(settings.parallel, setError);
   useNews(jobs, settings.notifications);
   const history = jobs.filter((job) => !job.current).reverse();
   const unfinished = jobs.filter(isUnfinished).length;
@@ -120,21 +117,30 @@ function App() {
   function changeUrl(value: string) {
     metadataGeneration.current += 1;
     setMetadata(null);
+    setPlaylist(null);
     setLoadingMetadata(false);
     setError("");
     setUrl(value);
   }
 
-  async function fetchMetadata() {
+  async function fetchMetadata(asPlaylist = playlistIn(url) === "only") {
     if (!url.trim()) return;
     const generation = ++metadataGeneration.current;
     setLoadingMetadata(true);
     setPreviewAttempt("");
     setError("");
     setMetadata(null);
+    setPlaylist(null);
     try {
-      const result = await backend.getMetadata(url.trim(), cookies);
-      if (generation === metadataGeneration.current) setMetadata(result);
+      if (asPlaylist) {
+        const result = await backend.getPlaylist(url.trim(), cookies);
+        if (generation !== metadataGeneration.current) return;
+        setSelected(new Set(result.entries.filter((entry) => entry.available).map((entry) => entry.url)));
+        setPlaylist(result);
+      } else {
+        const result = await backend.getMetadata(url.trim(), cookies);
+        if (generation === metadataGeneration.current) setMetadata(result);
+      }
     } catch (e) {
       if (generation === metadataGeneration.current) setError(String(e));
     } finally {
@@ -152,23 +158,32 @@ function App() {
   }
 
   function startDownload() {
-    if (!metadata || !outputDir) return;
-    const added = add({
-      id: crypto.randomUUID(),
-      url: metadata.webpageUrl,
-      outputDir,
-      mode,
-      quality,
-      container,
-      audioFormat,
-      codec,
-      subtitles,
-      autoSubtitles,
-      subtitleLanguages,
-      thumbnail,
-      cookiesFromBrowser: cookies,
-    }, metadata);
-    setError(added ? "" : "Toto video s rovnakým nastavením už je vo fronte.");
+    if (!outputDir) return;
+    const videos = playlist
+      ? playlist.entries.filter((entry) => selected.has(entry.url))
+      : metadata ? [{ ...metadata, url: metadata.webpageUrl }] : [];
+    const added = add(videos.map((video) => ({
+      video,
+      request: {
+        id: crypto.randomUUID(),
+        url: video.url,
+        outputDir,
+        mode,
+        quality,
+        container,
+        audioFormat,
+        codec,
+        subtitles,
+        autoSubtitles,
+        subtitleLanguages,
+        thumbnail,
+        cookiesFromBrowser: cookies,
+      },
+    })));
+    const known = videos.length - added;
+    if (known === 0) setError("");
+    else if (!playlist) setError("Toto video s rovnakým nastavením už je vo fronte.");
+    else setError(added > 0 ? `Do fronty pridané: ${added}. Už v nej boli: ${known}.` : "Vybrané videá s rovnakým nastavením už sú vo fronte.");
   }
 
   async function showDownload({ filePath, outputDir: folder }: HistoryItem) {
@@ -232,7 +247,7 @@ function App() {
                 placeholder="https://www.youtube.com/watch?v=…"
                 spellCheck={false}
               />
-              <button className="secondary" onClick={fetchMetadata} disabled={!url.trim() || loadingMetadata}>
+              <button className="secondary" onClick={() => void fetchMetadata()} disabled={!url.trim() || loadingMetadata}>
                 {loadingMetadata ? <LoaderCircle className="spin" size={18} /> : "Načítať"}
               </button>
             </div>
@@ -274,19 +289,25 @@ function App() {
             </section>
           )}
 
-          {metadata && !loadingMetadata && (
+          {(metadata || playlist) && !loadingMetadata && (
             <>
-              <section className="video-card">
-                <div className="thumbnail-wrap">
-                  {metadata.thumbnail ? <img src={metadata.thumbnail} alt="Náhľad videa" /> : <FileVideo2 size={42} />}
-                  <span><Clock3 size={13} /> {formatDuration(metadata.duration)}</span>
-                </div>
-                <div className="video-copy">
-                  <p className="eyebrow">{metadata.isLive ? "Živé vysielanie" : "Pripravené na stiahnutie"}</p>
-                  <h2>{metadata.title}</h2>
-                  <p>{metadata.uploader ?? "YouTube"}</p>
-                </div>
-              </section>
+              {playlist && <PlaylistCard playlist={playlist} selected={selected} onSelect={setSelected} onOnlyVideo={playlistIn(url) === "also" ? () => void fetchMetadata(false) : undefined} />}
+              {metadata && (
+                <section className="video-card">
+                  <div className="thumbnail-wrap">
+                    {metadata.thumbnail ? <img src={metadata.thumbnail} alt="Náhľad videa" /> : <FileVideo2 size={42} />}
+                    <span><Clock3 size={13} /> {formatDuration(metadata.duration)}</span>
+                  </div>
+                  <div className="video-copy">
+                    <p className="eyebrow">{metadata.isLive ? "Živé vysielanie" : "Pripravené na stiahnutie"}</p>
+                    <h2>{metadata.title}</h2>
+                    <p>{metadata.uploader ?? "YouTube"}</p>
+                  </div>
+                </section>
+              )}
+              {metadata && playlistIn(url) === "also" && (
+                <button className="playlist-offer" onClick={() => void fetchMetadata(true)}><ListVideo size={16} /> Video je v playliste. <b>Zobraziť celý playlist</b></button>
+              )}
 
               <section className="settings-card">
                 <div className="mode-switch" role="tablist">
@@ -332,15 +353,15 @@ function App() {
                   <button className="secondary" onClick={chooseFolder}><FolderOpen size={17} /> Vybrať</button>
                 </div>
 
-                <button className="primary download-button" onClick={startDownload} disabled={!outputDir}>
-                  <Download size={19} /> {unfinished >= settings.parallel ? "Pridať do fronty" : mode === "video" ? "Stiahnuť video" : "Stiahnuť audio"}
+                <button className="primary download-button" onClick={startDownload} disabled={!outputDir || (playlist !== null && selected.size === 0)}>
+                  <Download size={19} /> {playlist ? `Stiahnuť vybrané (${selected.size})` : unfinished >= settings.parallel ? "Pridať do fronty" : mode === "video" ? "Stiahnuť video" : "Stiahnuť audio"}
                 </button>
               </section>
             </>
           )}
 
           <Queue jobs={jobs} parallel={settings.parallel} onParallel={(parallel) => changeSettings({ parallel })}
-            onCancel={cancel} onRetry={retry} onShow={showDownload} onHideFinished={hideFinished} />
+            onCancel={cancel} onCancelAll={cancelAll} onRetry={retry} onShow={showDownload} onHideFinished={hideFinished} />
 
           <section className="history-card">
             <div className="section-title"><div><History size={19} /><h2>História</h2></div>

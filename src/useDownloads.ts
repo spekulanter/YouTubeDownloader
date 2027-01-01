@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { backend } from "./api";
-import { fromHistory, isInQueue, isRunning, newJob, nextToStart, reduceJobs, toHistory } from "./downloads";
+import { fromHistory, isInQueue, isRunning, isUnfinished, newJob, nextToStart, reduceJobs, toHistory } from "./downloads";
 import type { DownloadProgress, DownloadRequest } from "./types";
 
 // The name from the first version, so nobody loses the history.
@@ -56,23 +56,27 @@ export function useDownloads(limit: number, onError: (message: string) => void) 
 
   const retry = (id: string) => dispatch({ type: "retried", id, newId: crypto.randomUUID(), createdAt: new Date().toISOString() });
 
+  function cancel(id: string) {
+    const known = started.current.has(id) || jobs.some((job) => job.id === id && isRunning(job));
+    dispatch({ type: "cancelled", id });
+    if (!known) return;
+    backend.cancelDownload(id).catch((e) => {
+      dispatch({ type: "cancelFailed", id });
+      onError(String(e));
+    });
+  }
+
   return {
     jobs,
-    /** False when exactly this is waiting or running already. */
-    add(request: DownloadRequest, video: { title: string; thumbnail?: string }) {
-      if (isInQueue(jobs, request)) return false;
-      dispatch({ type: "added", jobs: [newJob(request, video, new Date().toISOString())] });
-      return true;
+    /** How many were added. What is waiting or running with the same choices already is left out. */
+    add(items: { request: DownloadRequest; video: { title: string; thumbnail?: string | null } }[]) {
+      const fresh = items.filter(({ request }) => !isInQueue(jobs, request));
+      const createdAt = new Date().toISOString();
+      if (fresh.length > 0) dispatch({ type: "added", jobs: fresh.map(({ request, video }) => newJob(request, video, createdAt)) });
+      return fresh.length;
     },
-    cancel(id: string) {
-      const known = started.current.has(id) || jobs.some((job) => job.id === id && isRunning(job));
-      dispatch({ type: "cancelled", id });
-      if (!known) return;
-      backend.cancelDownload(id).catch((e) => {
-        dispatch({ type: "cancelFailed", id });
-        onError(String(e));
-      });
-    },
+    cancel,
+    cancelAll: () => jobs.filter((job) => isUnfinished(job) && !job.cancelling).forEach((job) => cancel(job.id)),
     retry,
     /** In the order they were added. */
     retryInterrupted: () => jobs.filter((job) => job.status === "interrupted" && job.request).forEach((job) => retry(job.id)),

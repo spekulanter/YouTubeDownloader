@@ -18,6 +18,14 @@ const errorMessages: Record<string, string> = {
 /** Why a download failed, in words that say what to do. */
 export const errorText = (job: Job) => errorMessages[job.errorCode ?? ""] ?? job.error ?? "Neznáma chyba yt-dlp.";
 
+export function formatDuration(seconds?: number) {
+  if (!seconds) return "—";
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+
 const qualityNames: Record<string, string> = { auto: "Auto", best: "Najlepšia", "4320": "8K", "2160": "4K" };
 const codecNames: Record<string, string> = { av1: "AV1", vp9: "VP9", h264: "H.264" };
 

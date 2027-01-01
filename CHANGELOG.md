@@ -4,6 +4,7 @@
 
 ### Nové
 - Fronta: naraz sa sťahujú 1 až 3 videá, ďalšie počkajú v poradí.
+- Celé playlisty a kanály: vyberieš si videá a naraz ich pridáš do fronty.
 - Appka si pamätá cieľový priečinok a všetky nastavenia.
 - Keď YouTube požiadavku dočasne odmietne, appka to sama skúsi znova.
 - Názov súboru končí rozlíšením, takže to isté video môžeš mať v 1080p aj 720p.

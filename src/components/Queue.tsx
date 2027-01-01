@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Clock3, FileVideo2, FolderOpen, ListVideo, LoaderCircle, RotateCcw, X } from "lucide-react";
 import { isRunning, isUnfinished, queueOrder, type Job } from "../downloads";
 import { describe, errorText, statusText } from "../labels";
@@ -16,15 +16,20 @@ interface QueueProps {
   parallel: number;
   onParallel: (value: number) => void;
   onCancel: (id: string) => void;
+  onCancelAll: () => void;
   onRetry: (id: string) => void;
   onShow: (job: Job) => void;
   onHideFinished: () => void;
 }
 
-export function Queue({ jobs, parallel, onParallel, onCancel, onRetry, onShow, onHideFinished }: QueueProps) {
+/** A playlist can bring two hundred items, and the history is below them. */
+const SHORT = 10;
+
+export function Queue({ jobs, parallel, onParallel, onCancel, onCancelAll, onRetry, onShow, onHideFinished }: QueueProps) {
   const shown = queueOrder(jobs);
   const card = useRef<HTMLElement>(null);
   const before = useRef(0);
+  const [long, setLong] = useState(false);
 
   // The card is below the settings: after the button is pressed the new item should be seen.
   useEffect(() => {
@@ -42,6 +47,7 @@ export function Queue({ jobs, parallel, onParallel, onCancel, onRetry, onShow, o
       <div className="section-title">
         <div><ListVideo size={19} /><h2>Sťahovanie</h2>{summary && <span className="queue-summary" role="status">{summary}</span>}</div>
         <div className="queue-tools">
+          {running + waiting > 1 && <button className="quiet-button" onClick={onCancelAll}>Zrušiť všetky</button>}
           {shown.some((job) => !isUnfinished(job)) && <button className="quiet-button" onClick={onHideFinished}>Skryť dokončené</button>}
           <label>Naraz
             <select value={parallel} onChange={(e) => onParallel(Number(e.target.value))} title="Koľko videí sa sťahuje súčasne">
@@ -50,7 +56,7 @@ export function Queue({ jobs, parallel, onParallel, onCancel, onRetry, onShow, o
           </label>
         </div>
       </div>
-      {shown.map((job) => (
+      {(long ? shown : shown.slice(0, SHORT)).map((job) => (
         <article className={`queue-item ${job.status}`} key={job.id}>
           {job.thumbnail ? <img src={job.thumbnail} alt="" /> : <div className="history-placeholder"><FileVideo2 size={18} /></div>}
           <div className="queue-copy">
@@ -78,6 +84,7 @@ export function Queue({ jobs, parallel, onParallel, onCancel, onRetry, onShow, o
           </div>
         </article>
       ))}
+      {shown.length > SHORT && <button className="text-button queue-more" onClick={() => setLong((now) => !now)}>{long ? "Zobraziť menej" : `Zobraziť všetky (${shown.length})`}</button>}
     </section>
   );
 }

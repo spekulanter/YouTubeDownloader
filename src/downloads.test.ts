@@ -149,6 +149,12 @@ describe("the history", () => {
     expect(saved[40].id).toBe("waiting");
   });
 
+  it("keeps a long interrupted playlist over several starts", () => {
+    let jobs = Array.from({ length: 150 }, (_, i) => job(`v${i}`));
+    for (let start = 0; start < 3; start += 1) jobs = fromHistory(JSON.stringify(toHistory(jobs)));
+    expect(jobs.filter((one) => one.status === "interrupted")).toHaveLength(150);
+  });
+
   it("is cleared without touching the queue", () => {
     const jobs = [job("old", { status: "completed", current: false }), job("a", { status: "downloading" }), job("b", { status: "completed" })];
     expect(ids(after(jobs, { type: "historyCleared" }))).toEqual(["a", "b"]);

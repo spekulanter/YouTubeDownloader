@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { DownloadRequest, ToolStatus, UpdateInfo, VideoMetadata } from "./types";
+import type { DownloadRequest, Playlist, ToolStatus, UpdateInfo, VideoMetadata } from "./types";
 
 export const backend = {
   getToolStatus: () => invoke<ToolStatus>("get_tool_status"),
   getMetadata: (url: string, cookiesFromBrowser: string) =>
     invoke<VideoMetadata>("get_metadata", { url, cookiesFromBrowser }),
+  getPlaylist: (url: string, cookiesFromBrowser: string) =>
+    invoke<Playlist>("get_playlist", { url, cookiesFromBrowser }),
   startDownload: (request: DownloadRequest) => invoke<void>("start_download", { request }),
   cancelDownload: (id: string) => invoke<void>("cancel_download", { id }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),

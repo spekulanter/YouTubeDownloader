@@ -29,11 +29,11 @@ export const isRunning = (job: { status: JobStatus }) =>
   ["starting", "downloading", "processing", "retrying"].includes(job.status);
 export const isUnfinished = (job: { status: JobStatus }) => job.status === "queued" || isRunning(job);
 
-export function newJob(request: DownloadRequest, video: { title: string; thumbnail?: string }, createdAt: string): Job {
+export function newJob(request: DownloadRequest, video: { title: string; thumbnail?: string | null }, createdAt: string): Job {
   return {
     id: request.id,
     title: video.title,
-    thumbnail: video.thumbnail,
+    thumbnail: video.thumbnail ?? undefined,
     outputDir: request.outputDir,
     status: "queued",
     createdAt,
@@ -126,9 +126,11 @@ export function queueOrder(jobs: Job[]): Job[] {
 /** What is saved, the newest first as in the versions before the queue. */
 export function toHistory(jobs: Job[]): HistoryItem[] {
   const items = [...jobs].reverse();
-  const kept = new Set(items.filter((job) => !isUnfinished(job)).slice(0, KEPT_IN_HISTORY));
+  // What was interrupted can still be continued, however long the playlist was.
+  const isOpen = (job: Job) => isUnfinished(job) || job.status === "interrupted";
+  const kept = new Set(items.filter((job) => !isOpen(job)).slice(0, KEPT_IN_HISTORY));
   return items
-    .filter((job) => isUnfinished(job) || kept.has(job))
+    .filter((job) => isOpen(job) || kept.has(job))
     .map(({ id, title, thumbnail, outputDir, status, createdAt, filePath, alreadyThere, errorCode, error, request }) =>
       ({ id, title, thumbnail, outputDir, status, createdAt, filePath, alreadyThere, errorCode, error, request }));
 }

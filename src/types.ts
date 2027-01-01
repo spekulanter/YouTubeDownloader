@@ -15,6 +15,24 @@ export interface VideoMetadata {
   isLive: boolean;
 }
 
+/** The videos of a playlist or a channel. */
+export interface Playlist {
+  title: string;
+  uploader?: string | null;
+  /** There can be more than what was read. */
+  more: boolean;
+  entries: PlaylistEntry[];
+}
+
+export interface PlaylistEntry {
+  url: string;
+  title: string;
+  thumbnail?: string | null;
+  duration?: number | null;
+  /** A private or a deleted video still has its place in the list. */
+  available: boolean;
+}
+
 export interface ToolStatus {
   ytDlp: ToolInfo;
   ffmpeg: ToolInfo;

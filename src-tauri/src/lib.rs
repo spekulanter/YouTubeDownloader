@@ -4,7 +4,7 @@ mod update;
 
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     process::Stdio,
@@ -18,6 +18,8 @@ use url::Url;
 
 const PROGRESS_PREFIX: &str = "__SF_PROGRESS__";
 const FILE_PREFIX: &str = "__SF_FILE__";
+/// How much of a playlist is read.
+const MOST_ENTRIES: usize = 200;
 /// An MP4 with H.264 and AAC, which every player, television and editor can read.
 const COMPATIBLE_MP4: &str = "mp4-h264";
 /// Finds the resolution for the file name, each step better than the one before: the height,
@@ -161,6 +163,25 @@ struct VideoMetadata {
     duration: Option<f64>,
     webpage_url: String,
     is_live: bool,
+}
+
+#[derive(Serialize)]
+struct Playlist {
+    title: String,
+    uploader: Option<String>,
+    /// There can be more than what was read.
+    more: bool,
+    entries: Vec<PlaylistEntry>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+struct PlaylistEntry {
+    url: String,
+    title: String,
+    thumbnail: Option<String>,
+    duration: Option<f64>,
+    /// A private or a deleted video still has its place in the list.
+    available: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -424,9 +445,77 @@ async fn get_tool_status(app: AppHandle) -> Result<ToolStatus, String> {
 async fn get_metadata(app: AppHandle, previews: State<'_, PreviewState>, url: String, cookies_from_browser: String) -> Result<VideoMetadata, String> {
     let safe_url = validate_youtube_url(&url)?;
     validate_choice(&cookies_from_browser, &["none", "edge", "chrome", "firefox"], "prehliadač")?;
+    let value = ask_patiently(&app, &previews, &safe_url, &cookies_from_browser, &["--no-playlist", "--skip-download"]).await?;
+    let text = |name: &str| value.get(name).and_then(|v| v.as_str()).map(str::to_string);
+    Ok(VideoMetadata {
+        id: text("id").unwrap_or_default(),
+        title: text("title").unwrap_or_else(|| "Video bez názvu".into()),
+        uploader: text("uploader"),
+        thumbnail: text("thumbnail"),
+        duration: value.get("duration").and_then(|v| v.as_f64()),
+        webpage_url: text("webpage_url").unwrap_or(safe_url),
+        is_live: value.get("is_live").and_then(|v| v.as_bool()).unwrap_or(false),
+    })
+}
+
+/// The videos of a playlist or a channel, without asking for each of them.
+#[tauri::command]
+async fn get_playlist(app: AppHandle, previews: State<'_, PreviewState>, url: String, cookies_from_browser: String) -> Result<Playlist, String> {
+    let safe_url = validate_youtube_url(&url)?;
+    validate_choice(&cookies_from_browser, &["none", "edge", "chrome", "firefox"], "prehliadač")?;
+    let most = format!("1:{MOST_ENTRIES}");
+    let value = ask_patiently(&app, &previews, &safe_url, &cookies_from_browser, &["--flat-playlist", "--yes-playlist", "-I", &most]).await?;
+    let playlist = playlist_in(&value);
+    if playlist.entries.is_empty() {
+        return Err("V tomto odkaze nie je zoznam videí, ktorý by sa dal načítať.".into());
+    }
+    Ok(playlist)
+}
+
+fn playlist_in(value: &serde_json::Value) -> Playlist {
+    fn collect(value: &serde_json::Value, seen: &mut HashSet<String>, all: &mut Vec<PlaylistEntry>) {
+        for entry in value.get("entries").and_then(|v| v.as_array()).into_iter().flatten() {
+            if all.len() >= MOST_ENTRIES {
+                return;
+            }
+            // A channel has a list for its videos, one for its streams and one for its Shorts.
+            if entry.get("entries").is_some() {
+                collect(entry, seen, all);
+                continue;
+            }
+            let text = |name: &str| entry.get(name).and_then(|v| v.as_str());
+            let Some(url) = text("url").and_then(|url| validate_youtube_url(url).ok()) else { continue };
+            if !seen.insert(url.clone()) {
+                continue;
+            }
+            let title = text("title").unwrap_or_default();
+            let thumbnails = entry.get("thumbnails").and_then(|v| v.as_array());
+            all.push(PlaylistEntry {
+                url,
+                available: !matches!(title, "" | "[Private video]" | "[Deleted video]"),
+                title: if title.is_empty() { "Nedostupné video".into() } else { title.into() },
+                thumbnail: thumbnails.and_then(|all| all.first()).and_then(|one| one.get("url")).and_then(|v| v.as_str()).map(str::to_string),
+                duration: entry.get("duration").and_then(|v| v.as_f64()),
+            });
+        }
+    }
+    let text = |name: &str| value.get(name).and_then(|v| v.as_str()).map(str::to_string);
+    let mut entries = Vec::new();
+    collect(value, &mut HashSet::new(), &mut entries);
+    Playlist {
+        title: text("title").unwrap_or_else(|| "Playlist".into()),
+        uploader: text("uploader").or_else(|| text("channel")),
+        more: entries.len() >= MOST_ENTRIES,
+        entries,
+    }
+}
+
+/// Ask yt-dlp about a link, again when YouTube refuses only for the moment, and until another
+/// link is asked for.
+async fn ask_patiently(app: &AppHandle, previews: &PreviewState, url: &str, cookies_from_browser: &str, how: &[&str]) -> Result<serde_json::Value, String> {
     let this = previews.0.fetch_add(1, Ordering::Relaxed) + 1;
     for (tried, pause) in PREVIEW_PAUSES.iter().enumerate() {
-        match read_metadata(&app, &safe_url, &cookies_from_browser).await {
+        match ask(app, url, cookies_from_browser, how).await {
             Err(Refusal { code, .. }) if is_temporary(code) => {}
             ended => return ended.map_err(|refusal| refusal.text),
         }
@@ -439,7 +528,7 @@ async fn get_metadata(app: AppHandle, previews: State<'_, PreviewState>, url: St
             return Err("Medzitým bol zadaný iný odkaz.".into());
         }
     }
-    read_metadata(&app, &safe_url, &cookies_from_browser).await.map_err(|refusal| refusal.text)
+    ask(app, url, cookies_from_browser, how).await.map_err(|refusal| refusal.text)
 }
 
 /// Why there is no preview. An empty code is trouble on this computer.
@@ -454,7 +543,7 @@ impl From<String> for Refusal {
     }
 }
 
-async fn read_metadata(app: &AppHandle, safe_url: &str, cookies_from_browser: &str) -> Result<VideoMetadata, Refusal> {
+async fn ask(app: &AppHandle, url: &str, cookies_from_browser: &str, how: &[&str]) -> Result<serde_json::Value, Refusal> {
     let yt_dlp_use = app.state::<YtDlpUse>();
     let _running = yt_dlp_use.0.read().await;
     let status = tool_status(app).await;
@@ -463,14 +552,13 @@ async fn read_metadata(app: &AppHandle, safe_url: &str, cookies_from_browser: &s
         "--no-config".into(),
         "--encoding".into(),
         "utf-8".into(),
-        "--no-playlist".into(),
-        "--skip-download".into(),
         "--dump-single-json".into(),
         "--no-warnings".into(),
     ];
+    args.extend(how.iter().map(|one| one.to_string()));
     add_runtime_args(&mut args, &status);
     add_cookie_args(&mut args, cookies_from_browser);
-    args.push(safe_url.to_owned());
+    args.push(url.to_owned());
     let child = hidden_command(yt_dlp)
         .args(args)
         .stdin(Stdio::null())
@@ -486,16 +574,7 @@ async fn read_metadata(app: &AppHandle, safe_url: &str, cookies_from_browser: &s
         let code = classify_error(&detail);
         return Err(Refusal { code, text: format!("{}: {}", friendly_error(code), error_line(&detail)) });
     }
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).map_err(|e| format!("Neplatná odpoveď yt-dlp: {e}"))?;
-    Ok(VideoMetadata {
-        id: value.get("id").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
-        title: value.get("title").and_then(|v| v.as_str()).unwrap_or("Video bez názvu").to_string(),
-        uploader: value.get("uploader").and_then(|v| v.as_str()).map(str::to_string),
-        thumbnail: value.get("thumbnail").and_then(|v| v.as_str()).map(str::to_string),
-        duration: value.get("duration").and_then(|v| v.as_f64()),
-        webpage_url: value.get("webpage_url").and_then(|v| v.as_str()).unwrap_or(safe_url).to_string(),
-        is_live: value.get("is_live").and_then(|v| v.as_bool()).unwrap_or(false),
-    })
+    serde_json::from_slice(&output.stdout).map_err(|e| format!("Neplatná odpoveď yt-dlp: {e}").into())
 }
 
 /// The container as FFmpeg and yt-dlp call it.
@@ -887,6 +966,7 @@ fn classify_line(line: &str) -> &'static str {
     else if has(&["javascript runtime", "no supported javascript"]) || has(&["deno"]) && has(&["not found"]) { "missing_js_runtime" }
     else if has(&["unsupported url", "invalid url"]) { "unsupported" }
     else if has(&["requested format is not available"]) { "no_format" }
+    else if has(&["playlist does not exist", "playlist is private"]) { "no_playlist" }
     else if has(&[
         "timed out", "getaddrinfo", "failed to resolve", "network is unreachable", "unable to connect", "connection reset",
         "connection aborted", "connection refused", "connection broken", "remote end closed", "incompleteread",
@@ -916,6 +996,7 @@ fn friendly_error(code: &str) -> &'static str {
         "missing_ffmpeg" => "FFmpeg sa nenašiel",
         "missing_js_runtime" => "Chýba JavaScript runtime/Deno",
         "unsupported" => "Odkaz nie je podporovaný",
+        "no_playlist" => "Playlist neexistuje alebo je súkromný",
         "no_format" => "Zvolený formát nie je dostupný",
         _ => "yt-dlp vrátil chybu",
     }
@@ -948,6 +1029,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_tool_status,
             get_metadata,
+            get_playlist,
             start_download,
             cancel_download,
             open_folder,
@@ -1092,6 +1174,29 @@ mod tests {
         assert!(args.contains(&"--embed-thumbnail".into()));
         assert!(validate_request(&options).is_ok());
         assert_eq!(classify_error("ERROR: [youtube] x: Requested format is not available. Use --list-formats"), "no_format");
+    }
+
+    #[test]
+    fn a_playlist_is_read_without_repeats_and_with_its_gaps() {
+        let video = |id: &str, title: &str| serde_json::json!({
+            "_type": "url", "url": format!("https://www.youtube.com/watch?v={id}"), "title": title, "duration": 61,
+            "thumbnails": [{ "url": format!("https://i.ytimg.com/vi/{id}/small.jpg") }, { "url": "https://i.ytimg.com/big.jpg" }],
+        });
+        let read = playlist_in(&serde_json::json!({ "title": "Hudba", "channel": "Kanál", "entries": [
+            video("a", "Prvé"), video("b", "[Private video]"), video("a", "Prvé"),
+            { "url": "https://example.test/", "title": "Inde" },
+            { "_type": "playlist", "title": "Kanál - Shorts", "entries": [video("c", "Krátke")] },
+        ]}));
+        assert_eq!((read.title.as_str(), read.uploader.as_deref(), read.more), ("Hudba", Some("Kanál"), false));
+        assert_eq!(read.entries.iter().map(|one| (one.title.as_str(), one.available)).collect::<Vec<_>>(), [("Prvé", true), ("[Private video]", false), ("Krátke", true)]);
+        assert_eq!(read.entries[0].thumbnail.as_deref(), Some("https://i.ytimg.com/vi/a/small.jpg"));
+
+        let many: Vec<_> = (0..250).map(|i| video(&i.to_string(), "Video")).collect();
+        let read = playlist_in(&serde_json::json!({ "entries": many }));
+        assert_eq!((read.entries.len(), read.more), (200, true));
+        // A mix made by YouTube comes back as a single video.
+        assert!(playlist_in(&serde_json::json!({ "_type": "video", "title": "Video" })).entries.is_empty());
+        assert_eq!(classify_error("ERROR: [youtube:tab] PLx: YouTube said: The playlist does not exist."), "no_playlist");
     }
 
     #[test]

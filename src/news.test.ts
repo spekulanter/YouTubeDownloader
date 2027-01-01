@@ -40,6 +40,15 @@ describe("follow", () => {
     )).toEqual(["Sťahovanie zlyhalo: Video a", "Sťahovanie je dokončené: Hotové: 1, zlyhalo: 1"]);
   });
 
+  it("does not tell about every failure of a long queue", () => {
+    expect(told(
+      [job("a", "downloading"), job("b", "queued"), job("c", "queued")],
+      [job("a", "failed"), job("b", "downloading"), job("c", "queued")],
+      [job("a", "failed"), job("b", "failed"), job("c", "downloading")],
+      [job("a", "failed"), job("b", "failed"), job("c", "completed")],
+    )).toEqual(["Sťahovanie zlyhalo: Video a", "Sťahovanie je dokončené: Hotové: 1, zlyhalo: 2"]);
+  });
+
   it("keeps quiet about what was cancelled and about the history", () => {
     expect(told([job("old", "completed"), job("a", "downloading")], [job("old", "completed"), job("a", "cancelled")])).toEqual([]);
     expect(told([job("old", "interrupted")], [job("old", "interrupted")])).toEqual([]);
