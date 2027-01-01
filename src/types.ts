@@ -56,13 +56,19 @@ export interface DownloadProgress {
   errorDetail?: string;
 }
 
+/** A download also waits in the queue, and one that was going on when the app ended was interrupted. */
+export type JobStatus = DownloadProgress["status"] | "queued" | "interrupted";
+
 export interface HistoryItem {
   id: string;
   title: string;
   thumbnail?: string;
   outputDir: string;
-  status: DownloadProgress["status"];
+  status: JobStatus;
   createdAt: string;
   filePath?: string;
+  errorCode?: string;
   error?: string;
+  /** What was asked for, so it can be tried again. Missing in items from before the queue. */
+  request?: DownloadRequest;
 }

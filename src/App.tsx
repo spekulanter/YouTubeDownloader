@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   AlertCircle,
-  CheckCircle2,
   ChevronDown,
   Clock3,
   Download,
@@ -22,34 +20,21 @@ import {
   X,
 } from "lucide-react";
 import { backend } from "./api";
+import { Queue } from "./components/Queue";
+import { isUnfinished } from "./downloads";
 import { useSettings } from "./settings";
 import { useTheme } from "./theme";
+import { useDownloads } from "./useDownloads";
 import { version } from "../package.json";
 import type {
   AudioFormat,
   Codec,
   CookieBrowser,
-  DownloadProgress,
-  DownloadRequest,
-  HistoryItem,
   Quality,
   ToolStatus,
   VideoContainer,
   VideoMetadata,
 } from "./types";
-
-const HISTORY_KEY = "streamforge.history.v1";
-
-const errorMessages: Record<string, string> = {
-  forbidden: "YouTube odmietol požiadavku (403). Skontroluj aktualizáciu yt-dlp, prihlásenie a sieť.",
-  age_restricted: "Video je vekovo obmedzené. Použi cookies z vlastného prihláseného prehliadača.",
-  login_required: "Video vyžaduje prihlásenie. Zvoľ svoj prehliadač v rozšírených možnostiach.",
-  cookies_required: "Relácia alebo cookies nie sú dostupné. Prihlás sa v prehliadači a skús ho vybrať.",
-  po_token: "YouTube vyžaduje PO Token. Aplikácia ochranu neobchádza; skús najnovší yt-dlp alebo oficiálne podporovaný provider.",
-  missing_ffmpeg: "FFmpeg sa nenašiel. Je potrebný na spájanie videa a zvuku aj konverziu audia.",
-  missing_js_runtime: "Chýba kompatibilný JavaScript runtime. Nainštaluj Deno 2.3 alebo novší.",
-  unsupported: "Odkaz nie je podporovaný alebo nie je platnou YouTube URL.",
-};
 
 function formatDuration(seconds?: number) {
   if (!seconds) return "—";
@@ -57,14 +42,6 @@ function formatDuration(seconds?: number) {
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.floor(seconds % 60);
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
-}
-
-function loadHistory(): HistoryItem[] {
-  try {
-    return JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]") as HistoryItem[];
-  } catch {
-    return [];
-  }
 }
 
 function App() {
@@ -78,40 +55,17 @@ function App() {
     subtitles, autoSubtitles, subtitleLanguages, thumbnail, cookies,
   } = settings;
   const [advanced, setAdvanced] = useState(false);
-  const [progress, setProgress] = useState<DownloadProgress | null>(null);
-  const [history, setHistory] = useState<HistoryItem[]>(loadHistory);
   const [tools, setTools] = useState<ToolStatus | null>(null);
   const [error, setError] = useState("");
   const [updating, setUpdating] = useState(false);
   const metadataGeneration = useRef(0);
 
-  const busy = progress && !["completed", "cancelled", "failed"].includes(progress.status);
+  const { jobs, add, cancel, retry, hideFinished, clearHistory } = useDownloads(settings.parallel, setError);
+  const history = jobs.filter((job) => !job.current).reverse();
+  const unfinished = jobs.filter(isUnfinished).length;
 
   useEffect(() => {
     backend.getToolStatus().then(setTools).catch((e) => setError(String(e)));
-    const stop = listen<DownloadProgress>("download-progress", ({ payload }) => {
-      setProgress((current) => current?.id === payload.id
-        ? {
-            ...current,
-            ...payload,
-            percent: payload.percent ?? current.percent,
-            speed: payload.speed ?? current.speed,
-            eta: payload.eta ?? current.eta,
-          }
-        : payload);
-      setHistory((current) => {
-        const next = current.map((item) =>
-          item.id === payload.id
-            ? { ...item, status: payload.status, filePath: payload.filePath ?? item.filePath, error: payload.errorDetail }
-            : item,
-        );
-        localStorage.setItem(HISTORY_KEY, JSON.stringify(next.slice(0, 40)));
-        return next;
-      });
-    });
-    return () => {
-      stop.then((unlisten) => unlisten());
-    };
   }, []);
 
   useEffect(() => {
@@ -157,11 +111,10 @@ function App() {
     }
   }
 
-  async function startDownload() {
-    if (!metadata || !outputDir || busy) return;
-    const id = crypto.randomUUID();
-    const request: DownloadRequest = {
-      id,
+  function startDownload() {
+    if (!metadata || !outputDir) return;
+    const added = add({
+      id: crypto.randomUUID(),
       url: metadata.webpageUrl,
       outputDir,
       mode,
@@ -174,33 +127,12 @@ function App() {
       subtitleLanguages,
       thumbnail,
       cookiesFromBrowser: cookies,
-    };
-    const item: HistoryItem = {
-      id,
-      title: metadata.title,
-      thumbnail: metadata.thumbnail,
-      outputDir,
-      status: "starting",
-      createdAt: new Date().toISOString(),
-    };
-    setHistory((current) => {
-      const next = [item, ...current].slice(0, 40);
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-      return next;
-    });
-    setProgress({ id, status: "starting", percent: 0, message: "Pripravujem sťahovanie…" });
-    setError("");
-    try {
-      await backend.startDownload(request);
-    } catch (e) {
-      setError(String(e));
-      setProgress({ id, status: "failed", errorDetail: String(e) });
-      setHistory((current) => {
-        const next = current.map((entry) => entry.id === id ? { ...entry, status: "failed" as const, error: String(e) } : entry);
-        localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-        return next;
-      });
-    }
+    }, metadata);
+    setError(added ? "" : "Toto video s rovnakým nastavením už je vo fronte.");
+  }
+
+  function openFolder(path: string) {
+    backend.openFolder(path).catch((e) => setError(String(e)));
   }
 
   async function updateYtDlp() {
@@ -215,16 +147,6 @@ function App() {
       setUpdating(false);
     }
   }
-
-  const statusLabel = progress?.status === "processing"
-    ? "Spracúvam súbor"
-    : progress?.status === "completed"
-      ? "Hotovo"
-      : progress?.status === "cancelled"
-        ? "Zrušené"
-        : progress?.status === "failed"
-          ? "Sťahovanie zlyhalo"
-          : "Sťahujem";
 
   return (
     <div className="app-shell">
@@ -268,9 +190,10 @@ function App() {
                 metadataGeneration.current += 1;
                 setMetadata(null);
                 setLoadingMetadata(false);
+                setError("");
                 setUrl(e.target.value);
               }}
-              disabled={!!busy}
+              onFocus={(e) => e.target.select()}
               placeholder="https://www.youtube.com/watch?v=…"
               spellCheck={false}
             />
@@ -284,7 +207,7 @@ function App() {
           <section className="advanced-panel">
             <Select label="Cookies z prehliadača" value={cookies} onChange={(v) => changeSettings({ cookies: v as CookieBrowser })} options={[["none", "Nepoužiť"], ["edge", "Microsoft Edge"], ["chrome", "Google Chrome"], ["firefox", "Firefox"]]} />
             <p>Použi vlastnú prihlásenú reláciu. Cookies spracuje priamo yt-dlp a aplikácia ich neukladá.</p>
-            <button className="text-button" onClick={updateYtDlp} disabled={updating || !!busy || !tools?.ytDlp.available}>
+            <button className="text-button" onClick={updateYtDlp} disabled={updating || unfinished > 0 || !tools?.ytDlp.available}>
               <RefreshCw className={updating ? "spin" : ""} size={15} /> Aktualizovať yt-dlp
             </button>
           </section>
@@ -345,39 +268,27 @@ function App() {
 
               <div className="folder-row">
                 <div><span>Cieľový priečinok</span><strong>{outputDir || "Zatiaľ nevybraný"}</strong></div>
-                <button className="secondary" onClick={chooseFolder} disabled={!!busy}><FolderOpen size={17} /> Vybrať</button>
+                <button className="secondary" onClick={chooseFolder}><FolderOpen size={17} /> Vybrať</button>
               </div>
 
-              <button className="primary download-button" onClick={startDownload} disabled={!outputDir || !!busy}>
-                <Download size={19} /> Stiahnuť {mode === "video" ? "video" : "audio"}
+              <button className="primary download-button" onClick={startDownload} disabled={!outputDir}>
+                <Download size={19} /> {unfinished >= settings.parallel ? "Pridať do fronty" : mode === "video" ? "Stiahnuť video" : "Stiahnuť audio"}
               </button>
             </section>
           </>
         )}
 
-        {progress && (
-          <section className={`progress-card ${progress.status}`}>
-            <div className="progress-head">
-              <div>{progress.status === "completed" ? <CheckCircle2 size={20} /> : progress.status === "failed" ? <AlertCircle size={20} /> : <LoaderCircle className={busy ? "spin" : ""} size={20} />}<strong>{statusLabel}</strong></div>
-              {busy && <button className="cancel" onClick={() => backend.cancelDownload(progress.id).catch((e) => setError(String(e)))}>Zrušiť</button>}
-            </div>
-            <div className="progress-track"><div style={{ width: `${progress.percent ?? 0}%` }} /></div>
-            <div className="progress-meta">
-              <b>{Math.round(progress.percent ?? 0)} %</b><span>{progress.speed || progress.message || "—"}</span><span>{progress.eta ? `ETA ${progress.eta}` : ""}</span>
-            </div>
-            {progress.status === "failed" && <p className="failure-detail">{errorMessages[progress.errorCode ?? ""] ?? progress.errorDetail ?? "Neznáma chyba yt-dlp."}</p>}
-            {progress.status === "completed" && <button className="text-button" onClick={() => backend.openFolder(outputDir).catch((e) => setError(String(e)))}><FolderOpen size={16} /> Otvoriť priečinok</button>}
-          </section>
-        )}
+        <Queue jobs={jobs} parallel={settings.parallel} onParallel={(parallel) => changeSettings({ parallel })}
+          onCancel={cancel} onRetry={retry} onOpenFolder={openFolder} onHideFinished={hideFinished} />
 
         <section className="history-card">
-          <div className="section-title"><div><History size={19} /><h2>História</h2></div>{history.length > 0 && <button onClick={() => { setHistory([]); localStorage.removeItem(HISTORY_KEY); }}>Vymazať</button>}</div>
-          {history.length === 0 ? <p className="empty">Stiahnuté videá sa zobrazia tu.</p> : history.slice(0, 8).map((item) => (
+          <div className="section-title"><div><History size={19} /><h2>História</h2></div>{history.length > 0 && <button onClick={clearHistory}>Vymazať</button>}</div>
+          {history.length === 0 ? <p className="empty">{jobs.length === 0 ? "Stiahnuté videá sa zobrazia tu." : "Staršie sťahovania sa zobrazia tu."}</p> : history.slice(0, 8).map((item) => (
             <article className="history-item" key={item.id}>
               {item.thumbnail ? <img src={item.thumbnail} alt="" /> : <div className="history-placeholder"><FileVideo2 size={18} /></div>}
               <div><strong>{item.title}</strong><span>{new Date(item.createdAt).toLocaleString("sk-SK")}</span></div>
               <span className={`status-dot ${item.status}`} title={item.status} />
-              <button className="icon-button small" onClick={() => backend.openFolder(item.outputDir).catch((e) => setError(String(e)))} title="Otvoriť priečinok"><ExternalLink size={15} /></button>
+              <button className="icon-button small" onClick={() => openFolder(item.outputDir)} title="Otvoriť priečinok"><ExternalLink size={15} /></button>
             </article>
           ))}
         </section>

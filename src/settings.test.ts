@@ -15,6 +15,7 @@ describe("parseSettings", () => {
       subtitleLanguages: "cs,en.*",
       thumbnail: false,
       cookies: "firefox",
+      parallel: 3,
     };
     expect(parseSettings(JSON.stringify(saved))).toEqual(saved);
   });
@@ -33,6 +34,7 @@ describe("parseSettings", () => {
       subtitles: "yes",
       subtitleLanguages: "sk; rm",
       cookies: "opera",
+      parallel: 50,
       unknown: true,
     });
     expect(parseSettings(raw)).toEqual({ ...defaultSettings, outputDir: "D:\\Videá" });

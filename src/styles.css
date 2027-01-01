@@ -53,7 +53,7 @@ button { color: inherit; }
 .theme-button { color: var(--blue); }
 main { width: min(880px, calc(100% - 48px)); margin: 30px auto 24px; flex: 1; }
 
-.url-card, .video-card, .settings-card, .progress-card, .history-card { background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); border-radius: 18px; backdrop-filter: blur(18px); }
+.url-card, .video-card, .settings-card, .queue-card, .history-card { background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); border-radius: 18px; backdrop-filter: blur(18px); }
 .url-card { padding: 20px; }
 .url-card > label, .select-field > span { display: block; font-size: 12px; font-weight: 650; color: var(--muted); margin: 0 0 8px; }
 .url-row { display: flex; gap: 10px; }
@@ -120,17 +120,26 @@ button:disabled { cursor: not-allowed; opacity: .52; }
 .download-button { width: 100%; height: 48px; border-radius: 12px; margin-top: 15px; font-weight: 700; display: flex; justify-content: center; align-items: center; gap: 8px; }
 .download-button:hover:not(:disabled) { filter: brightness(1.04); transform: translateY(-1px); }
 
-.progress-card { margin-top: 16px; padding: 18px 20px; }
-.progress-head { display: flex; justify-content: space-between; align-items: center; }
-.progress-head > div { display: flex; align-items: center; gap: 8px; }
-.progress-head strong { font-size: 14px; }.cancel { background: transparent; color: var(--accent); font-size: 12px; font-weight: 650; }
-.progress-track { height: 7px; overflow: hidden; background: var(--surface-2); border-radius: 8px; margin: 15px 0 8px; }
+.queue-card { margin-top: 16px; padding: 18px 20px 8px; }
+.queue-summary { color: var(--muted); font-size: 12px; }
+.queue-tools { color: var(--muted); font-size: 11px; }
+.queue-tools label { display: flex; align-items: center; gap: 6px; }
+.queue-tools select { height: 26px; border-radius: 7px; padding: 0 4px; }
+.quiet-button { background: transparent; color: var(--muted); font-size: 11px; }
+.queue-item { display: grid; grid-template-columns: 78px minmax(0, 1fr) auto; gap: 13px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border); }
+.queue-item > img, .queue-item > .history-placeholder { width: 78px; height: 44px; object-fit: cover; border-radius: 8px; background: var(--surface-2); }
+.queue-copy > strong { display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-status { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 11px; color: var(--muted); white-space: pre; }
+.queue-status b { color: var(--text); font-weight: 650; }
+.queue-item.completed .queue-status svg { color: #21a366; }.queue-item.failed .queue-status svg { color: var(--accent); }
+.queue-item .progress-track { margin: 9px 0 6px; }.queue-item .failure-detail { margin-top: 6px; }
+.queue-actions { min-width: 76px; display: flex; justify-content: flex-end; }
+.cancel { background: transparent; color: var(--accent); font-size: 12px; font-weight: 650; }
+.progress-track { height: 6px; overflow: hidden; background: var(--surface-2); border-radius: 8px; }
 .progress-track > div { height: 100%; min-width: 0; border-radius: inherit; background: linear-gradient(90deg, #ff5263, #e6243b); transition: width .22s ease; }
 .progress-meta { display: grid; grid-template-columns: 60px 1fr auto; color: var(--muted); font-size: 11px; }
 .progress-meta b { color: var(--text); }.failure-detail { font-size: 12px; color: var(--accent); margin: 12px 0 0; line-height: 1.45; }
 .text-button { display: inline-flex; align-items: center; gap: 6px; color: var(--blue); background: transparent; padding: 5px 0; font-size: 12px; font-weight: 650; }
-.progress-card .text-button { margin-top: 10px; }
-.progress-card.completed .progress-track > div { background: #21a366; }.progress-card.completed .progress-head svg { color: #21a366; }
 
 .history-card { margin-top: 16px; padding: 18px 20px 12px; }
 .section-title { display: flex; justify-content: space-between; align-items: center; padding-bottom: 11px; }

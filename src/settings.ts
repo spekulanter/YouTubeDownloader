@@ -15,6 +15,8 @@ export interface Settings {
   subtitleLanguages: string;
   thumbnail: boolean;
   cookies: CookieBrowser;
+  /** How many downloads run at the same time. */
+  parallel: number;
 }
 
 export const defaultSettings: Settings = {
@@ -29,6 +31,7 @@ export const defaultSettings: Settings = {
   subtitleLanguages: "sk.*,en.*",
   thumbnail: true,
   cookies: "none",
+  parallel: 2,
 };
 
 const isBoolean = (value: unknown) => typeof value === "boolean";
@@ -48,6 +51,7 @@ const isValid: Record<keyof Settings, (value: unknown) => boolean> = {
   subtitleLanguages: (value) => typeof value === "string" && /^[A-Za-z0-9.,*_-]{1,120}$/.test(value),
   thumbnail: isBoolean,
   cookies: oneOf("none", "edge", "chrome", "firefox"),
+  parallel: (value) => value === 1 || value === 2 || value === 3,
 };
 
 /** Every value is checked on its own: one bad value does not lose the others. */

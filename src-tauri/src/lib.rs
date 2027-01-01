@@ -4,7 +4,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::Mutex,
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -21,13 +21,65 @@ fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
+/// The downloads that are going on now, by the id the UI gave them.
 #[derive(Default)]
 struct DownloadState(Mutex<HashMap<String, ActiveJob>>);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct ActiveJob {
-    pid: u32,
+    /// None until yt-dlp runs.
+    pid: Option<u32>,
     cancelled: bool,
+}
+
+impl DownloadState {
+    fn jobs(&self) -> MutexGuard<'_, HashMap<String, ActiveJob>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A job is known from its very start, so it can be cancelled before yt-dlp runs.
+    fn begin(&self, id: &str) -> Result<(), String> {
+        let mut jobs = self.jobs();
+        if jobs.contains_key(id) {
+            return Err("Toto sťahovanie už prebieha.".into());
+        }
+        jobs.insert(id.to_owned(), ActiveJob::default());
+        Ok(())
+    }
+
+    /// Remember the process. False means the job was cancelled in the meantime.
+    fn runs_as(&self, id: &str, pid: u32) -> bool {
+        match self.jobs().get_mut(id) {
+            Some(job) => {
+                job.pid = Some(pid);
+                !job.cancelled
+            }
+            None => false,
+        }
+    }
+
+    /// Mark the job as cancelled and tell which process has to end, if it runs already.
+    fn cancel(&self, id: &str) -> Result<Option<u32>, String> {
+        let mut jobs = self.jobs();
+        let job = jobs.get_mut(id).ok_or_else(|| "Sťahovanie už nie je aktívne.".to_string())?;
+        job.cancelled = true;
+        Ok(job.pid)
+    }
+
+    fn is_cancelled(&self, id: &str) -> bool {
+        self.jobs().get(id).is_some_and(|job| job.cancelled)
+    }
+
+    /// Forget the job. True means it was cancelled.
+    fn finish(&self, id: &str) -> bool {
+        self.jobs().remove(id).is_some_and(|job| job.cancelled)
+    }
+}
+
+/// How one run of yt-dlp ended.
+enum Outcome {
+    Completed(Option<String>),
+    Failed { code: String, detail: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -107,6 +159,20 @@ struct ToolStatus {
     ffmpeg: ToolInfo,
     deno: ToolInfo,
 }
+
+impl ToolStatus {
+    /// Every tool was found and is still where it was.
+    fn is_usable(&self) -> bool {
+        [&self.yt_dlp, &self.ffmpeg, &self.deno].into_iter().all(|tool| {
+            tool.available && tool.path.as_deref().map(Path::new).is_some_and(|path| path.components().count() == 1 || path.is_file())
+        })
+    }
+}
+
+/// What was found out about the tools. Asking yt-dlp for its version takes seconds,
+/// so it is not repeated before every preview and download.
+#[derive(Default)]
+struct KnownTools(tokio::sync::Mutex<Option<ToolStatus>>);
 
 fn validate_youtube_url(value: &str) -> Result<String, String> {
     let parsed = Url::parse(value.trim()).map_err(|_| "Zadaj platnú HTTPS YouTube URL.".to_string())?;
@@ -233,6 +299,17 @@ async fn inspect_tool(app: &AppHandle, env_name: &str, file_name: &str, command_
 }
 
 async fn tool_status(app: &AppHandle) -> ToolStatus {
+    let tools = app.state::<KnownTools>();
+    let mut known = tools.0.lock().await;
+    if let Some(status) = known.as_ref().filter(|status| status.is_usable()) {
+        return status.clone();
+    }
+    let status = inspect_tools(app).await;
+    *known = Some(status.clone());
+    status
+}
+
+async fn inspect_tools(app: &AppHandle) -> ToolStatus {
     let (yt_dlp, ffmpeg, deno) = tokio::join!(
         inspect_tool(app, "STREAMFORGE_YTDLP", "yt-dlp.exe", "yt-dlp", "--version"),
         inspect_tool(app, "STREAMFORGE_FFMPEG", "ffmpeg.exe", "ffmpeg", "-version"),
@@ -411,15 +488,41 @@ fn parse_progress(id: &str, line: &str) -> Option<ProgressPayload> {
 #[tauri::command]
 async fn start_download(app: AppHandle, state: State<'_, DownloadState>, request: DownloadRequest) -> Result<(), String> {
     let output = validate_request(&request)?;
-    let status = tool_status(&app).await;
+    state.begin(&request.id)?;
+    let ended = run_download(&app, &state, &request, &output).await;
+    let payload = if state.finish(&request.id) {
+        ProgressPayload::status(&request.id, "cancelled", "Sťahovanie bolo zrušené.")
+    } else {
+        match ended? {
+            Outcome::Completed(file) => {
+                let mut payload = ProgressPayload::status(&request.id, "completed", "Súbor je pripravený.");
+                payload.percent = Some(100.0);
+                payload.file_path = file;
+                payload
+            }
+            Outcome::Failed { code, detail } => ProgressPayload {
+                id: request.id, status: "failed".into(), percent: None, speed: None, eta: None,
+                message: None, file_path: None, error_code: Some(code), error_detail: Some(detail),
+            },
+        }
+    };
+    app.emit("download-progress", payload).ok();
+    Ok(())
+}
+
+async fn run_download(app: &AppHandle, state: &DownloadState, request: &DownloadRequest, output: &Path) -> Result<Outcome, String> {
+    app.emit("download-progress", ProgressPayload::status(&request.id, "starting", "Pripravujem yt-dlp…")).ok();
+    let status = tool_status(app).await;
     let Some(yt_dlp) = status.yt_dlp.path.clone() else {
         return Err("yt-dlp sa nenašiel. Spusti scripts/prepare-tools.ps1 alebo ho pridaj do PATH.".into());
     };
     if !status.ffmpeg.available {
         return Err(status.ffmpeg.error.unwrap_or_else(|| "FFmpeg sa nenašiel. Je potrebný na spojenie a konverziu streamov.".into()));
     }
-    let args = download_args(&request, &output, &status);
-    app.emit("download-progress", ProgressPayload::status(&request.id, "starting", "Pripravujem yt-dlp…")).ok();
+    if state.is_cancelled(&request.id) {
+        return Ok(Outcome::Completed(None));
+    }
+    let args = download_args(request, output, &status);
     let mut child = hidden_command(yt_dlp)
         .args(args)
         .stdin(Stdio::null())
@@ -429,7 +532,9 @@ async fn start_download(app: AppHandle, state: State<'_, DownloadState>, request
         .spawn()
         .map_err(|e| format!("Nepodarilo sa spustiť yt-dlp: {e}"))?;
     let pid = child.id().ok_or_else(|| "Proces yt-dlp nemá platné PID.".to_string())?;
-    state.0.lock().map_err(|_| "Interný stav je nedostupný.".to_string())?.insert(request.id.clone(), ActiveJob { pid, cancelled: false });
+    if !state.runs_as(&request.id, pid) {
+        end_process_tree(pid).await?;
+    }
 
     let stdout = child.stdout.take().ok_or_else(|| "Nepodarilo sa čítať výstup yt-dlp.".to_string())?;
     let stderr = child.stderr.take().ok_or_else(|| "Nepodarilo sa čítať chyby yt-dlp.".to_string())?;
@@ -471,33 +576,15 @@ async fn start_download(app: AppHandle, state: State<'_, DownloadState>, request
     let exit = child.wait().await.map_err(|e| format!("Čakanie na yt-dlp zlyhalo: {e}"))?;
     let final_file = stdout_task.await.unwrap_or(None);
     let error_text = stderr_task.await.unwrap_or_else(|_| "Výstup chybového kanála nie je dostupný.".into());
-    let cancelled = state.0.lock().map_err(|_| "Interný stav je nedostupný.".to_string())?.remove(&request.id).map(|j| j.cancelled).unwrap_or(false);
-    if cancelled {
-        app.emit("download-progress", ProgressPayload::status(&request.id, "cancelled", "Sťahovanie bolo zrušené.")).ok();
-    } else if exit.success() {
-        let mut payload = ProgressPayload::status(&request.id, "completed", "Súbor je pripravený.");
-        payload.percent = Some(100.0);
-        payload.file_path = final_file;
-        app.emit("download-progress", payload).ok();
+    if exit.success() {
+        Ok(Outcome::Completed(final_file))
     } else {
-        let code = classify_error(&error_text).to_string();
-        let detail = last_meaningful_line(&error_text);
-        app.emit("download-progress", ProgressPayload {
-            id: request.id, status: "failed".into(), percent: None, speed: None, eta: None,
-            message: None, file_path: None, error_code: Some(code), error_detail: Some(detail),
-        }).ok();
+        Ok(Outcome::Failed { code: classify_error(&error_text).to_string(), detail: last_meaningful_line(&error_text) })
     }
-    Ok(())
 }
 
-#[tauri::command]
-async fn cancel_download(state: State<'_, DownloadState>, id: String) -> Result<(), String> {
-    let pid = {
-        let mut jobs = state.0.lock().map_err(|_| "Interný stav je nedostupný.".to_string())?;
-        let job = jobs.get_mut(&id).ok_or_else(|| "Sťahovanie už nie je aktívne.".to_string())?;
-        job.cancelled = true;
-        job.pid
-    };
+/// End yt-dlp together with everything it started, such as FFmpeg.
+async fn end_process_tree(pid: u32) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         let status = hidden_command("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).stdin(Stdio::null()).status().await.map_err(|e| format!("Proces sa nepodarilo ukončiť: {e}"))?;
@@ -509,6 +596,14 @@ async fn cancel_download(state: State<'_, DownloadState>, id: String) -> Result<
         if !status.success() { return Err("Systém nepotvrdil ukončenie procesu.".into()); }
     }
     Ok(())
+}
+
+#[tauri::command]
+async fn cancel_download(state: State<'_, DownloadState>, id: String) -> Result<(), String> {
+    match state.cancel(&id)? {
+        Some(pid) => end_process_tree(pid).await,
+        None => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -528,12 +623,13 @@ async fn open_folder(path: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn update_yt_dlp(app: AppHandle) -> Result<String, String> {
-    if !app.state::<DownloadState>().0.lock().map_err(|_| "Interný stav je nedostupný.")?.is_empty() {
+    if !app.state::<DownloadState>().jobs().is_empty() {
         return Err("Aktualizácia nie je dostupná počas sťahovania.".into());
     }
     let info = inspect_tool(&app, "STREAMFORGE_YTDLP", "yt-dlp.exe", "yt-dlp", "--version").await;
     let path = info.path.ok_or_else(|| "yt-dlp sa nenašiel.".to_string())?;
     let output = hidden_command(path).args(["--no-config", "--encoding", "utf-8", "--update-to", "stable"]).stdin(Stdio::null()).output().await.map_err(|e| format!("Aktualizácia sa nedá spustiť: {e}"))?;
+    *app.state::<KnownTools>().0.lock().await = None;
     let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     if output.status.success() { Ok(text.trim().to_string()) } else { Err(format!("Aktualizácia zlyhala: {}", last_meaningful_line(&text))) }
 }
@@ -578,6 +674,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(DownloadState::default())
+        .manage(KnownTools::default())
         .setup(|app| {
             seed_bundled_tools(app.handle());
             Ok(())
@@ -645,6 +742,42 @@ mod tests {
         let line = "__SF_FILE__C:\\Stiahnuté\\Proč je funkční kód.mp4\r\n";
         let mut reader = BufReader::new(line.as_bytes());
         assert_eq!(read_output_line(&mut reader).await.unwrap().as_deref(), Some(line.trim_end()));
+    }
+
+    #[test]
+    fn known_tools_are_looked_for_again_when_one_is_gone() {
+        let found = |path: &str| ToolInfo { available: true, version: None, path: Some(path.into()), source: None, error: None };
+        let here = std::env::current_exe().unwrap();
+        let here = here.to_string_lossy();
+        let status = |yt_dlp: ToolInfo| ToolStatus { yt_dlp, ffmpeg: found("ffmpeg"), deno: found(&here) };
+        assert!(status(found(&here)).is_usable());
+        assert!(!status(found("C:\\nowhere\\yt-dlp.exe")).is_usable());
+        assert!(!status(ToolInfo { available: false, ..found(&here) }).is_usable());
+    }
+
+    #[test]
+    fn several_downloads_are_kept_apart() {
+        let state = DownloadState::default();
+        state.begin("first").unwrap();
+        state.begin("second").unwrap();
+        assert!(state.begin("first").is_err());
+        assert!(state.runs_as("first", 11));
+        assert!(state.runs_as("second", 22));
+        assert_eq!(state.cancel("first"), Ok(Some(11)));
+        assert!(state.finish("first"));
+        assert!(!state.finish("second"));
+        assert!(state.jobs().is_empty());
+        assert!(state.cancel("first").is_err());
+    }
+
+    #[test]
+    fn a_download_can_be_cancelled_before_its_process_runs() {
+        let state = DownloadState::default();
+        state.begin("job").unwrap();
+        assert_eq!(state.cancel("job"), Ok(None));
+        assert!(state.is_cancelled("job"));
+        assert!(!state.runs_as("job", 11));
+        assert!(state.finish("job"));
     }
 
     #[test]
