@@ -14,14 +14,17 @@ import {
   LoaderCircle,
   Moon,
   RefreshCw,
+  RotateCcw,
   Settings2,
   Subtitles,
   Sun,
   X,
 } from "lucide-react";
 import { backend } from "./api";
+import { CloseDialog } from "./components/CloseDialog";
 import { Queue } from "./components/Queue";
 import { isUnfinished } from "./downloads";
+import { errorText, statusText } from "./labels";
 import { useSettings } from "./settings";
 import { useTheme } from "./theme";
 import { useDownloads } from "./useDownloads";
@@ -62,9 +65,10 @@ function App() {
   const [updating, setUpdating] = useState(false);
   const metadataGeneration = useRef(0);
 
-  const { jobs, add, cancel, retry, hideFinished, clearHistory } = useDownloads(settings.parallel, setError);
+  const { jobs, add, cancel, retry, retryInterrupted, hideFinished, clearHistory } = useDownloads(settings.parallel, setError);
   const history = jobs.filter((job) => !job.current).reverse();
   const unfinished = jobs.filter(isUnfinished).length;
+  const interrupted = history.filter((job) => job.status === "interrupted" && job.request).length;
 
   useEffect(() => {
     backend.getToolStatus().then(setTools).catch((e) => setError(String(e)));
@@ -298,17 +302,24 @@ function App() {
           onCancel={cancel} onRetry={retry} onShow={showDownload} onHideFinished={hideFinished} />
 
         <section className="history-card">
-          <div className="section-title"><div><History size={19} /><h2>História</h2></div>{history.length > 0 && <button onClick={clearHistory}>Vymazať</button>}</div>
+          <div className="section-title"><div><History size={19} /><h2>História</h2></div>
+            <div>
+              {interrupted > 0 && <button className="text-button" onClick={retryInterrupted}><RotateCcw size={14} /> Pokračovať v prerušených ({interrupted})</button>}
+              {history.length > 0 && <button className="quiet-button" onClick={clearHistory}>Vymazať</button>}
+            </div>
+          </div>
           {history.length === 0 ? <p className="empty">{jobs.length === 0 ? "Stiahnuté videá sa zobrazia tu." : "Staršie sťahovania sa zobrazia tu."}</p> : history.slice(0, 8).map((item) => (
             <article className="history-item" key={item.id}>
               {item.thumbnail ? <img src={item.thumbnail} alt="" /> : <div className="history-placeholder"><FileVideo2 size={18} /></div>}
-              <div><strong>{item.title}</strong><span>{new Date(item.createdAt).toLocaleString("sk-SK")}</span></div>
-              <span className={`status-dot ${item.status}`} title={item.status} />
+              <div><strong>{item.title}</strong><span title={item.status === "failed" ? errorText(item) : undefined}>{new Date(item.createdAt).toLocaleString("sk-SK")}{item.status !== "completed" && ` · ${statusText(item)}`}</span></div>
+              <span className={`status-dot ${item.status}`} title={statusText(item)} />
+              {item.status !== "completed" && item.request ? <button className="icon-button small" onClick={() => retry(item.id)} title="Skúsiť znova"><RotateCcw size={15} /></button> : <i />}
               <button className="icon-button small" onClick={() => showDownload(item)} title={item.filePath ? "Ukázať súbor v priečinku" : "Otvoriť priečinok"}><FolderOpen size={15} /></button>
             </article>
           ))}
         </section>
       </main>
+      <CloseDialog jobs={jobs} onError={setError} />
       <footer>YouTube Downloader je nezávislá aplikácia používajúca yt-dlp a FFmpeg, bez prepojenia na YouTube. Sťahuj iba obsah, na ktorý máš právo.</footer>
     </div>
   );

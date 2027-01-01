@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { backend } from "./api";
-import { fromHistory, isInQueue, newJob, nextToStart, reduceJobs, toHistory } from "./downloads";
+import { fromHistory, isInQueue, isRunning, newJob, nextToStart, reduceJobs, toHistory } from "./downloads";
 import type { DownloadProgress, DownloadRequest } from "./types";
 
 // The name from the first version, so nobody loses the history.
@@ -54,6 +54,8 @@ export function useDownloads(limit: number, onError: (message: string) => void) 
     }
   }, [jobs]);
 
+  const retry = (id: string) => dispatch({ type: "retried", id, newId: crypto.randomUUID(), createdAt: new Date().toISOString() });
+
   return {
     jobs,
     /** False when exactly this is waiting or running already. */
@@ -63,14 +65,17 @@ export function useDownloads(limit: number, onError: (message: string) => void) 
       return true;
     },
     cancel(id: string) {
+      const known = started.current.has(id) || jobs.some((job) => job.id === id && isRunning(job));
       dispatch({ type: "cancelled", id });
-      if (!started.current.has(id)) return;
+      if (!known) return;
       backend.cancelDownload(id).catch((e) => {
         dispatch({ type: "cancelFailed", id });
         onError(String(e));
       });
     },
-    retry: (id: string) => dispatch({ type: "retried", id, newId: crypto.randomUUID(), createdAt: new Date().toISOString() }),
+    retry,
+    /** In the order they were added. */
+    retryInterrupted: () => jobs.filter((job) => job.status === "interrupted" && job.request).forEach((job) => retry(job.id)),
     hideFinished: () => dispatch({ type: "finishedHidden" }),
     clearHistory: () => dispatch({ type: "historyCleared" }),
   };

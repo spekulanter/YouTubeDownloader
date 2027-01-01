@@ -116,6 +116,20 @@ describe("the history", () => {
     expect(nextToStart(loaded, 3)).toEqual([]);
   });
 
+  it("comes back to the queue when the backend still goes on with it", () => {
+    const loaded = fromHistory(JSON.stringify(toHistory([job("a", { status: "downloading" }), job("b", { status: "completed" })])));
+    const jobs = after(loaded, { type: "progress", payload: { id: "a", status: "downloading", percent: 60 } });
+    expect(ids(queueOrder(jobs))).toEqual(["a"]);
+    expect(jobs[0]).toMatchObject({ status: "downloading", percent: 60 });
+  });
+
+  it("goes on with an interrupted one", () => {
+    const loaded = fromHistory(JSON.stringify(toHistory([job("a", { status: "processing" }), job("b")])));
+    const jobs = after(loaded, { type: "retried", id: "a", newId: "a2", createdAt: at }, { type: "retried", id: "b", newId: "b2", createdAt: at });
+    expect(ids(nextToStart(jobs, 1))).toEqual(["a2"]);
+    expect(ids(queueOrder(jobs))).toEqual(["a2", "b2"]);
+  });
+
   it("reads items from before the queue and survives damaged ones", () => {
     const old = { id: "x", title: "Staré", outputDir: "D:\\", status: "downloading", createdAt: at };
     expect(fromHistory(JSON.stringify([old, null, 5, { id: 1 }]))).toMatchObject([{ id: "x", status: "interrupted" }]);

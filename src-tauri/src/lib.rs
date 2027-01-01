@@ -1,3 +1,5 @@
+mod children;
+
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -438,7 +440,16 @@ async fn read_metadata(app: &AppHandle, safe_url: &str, cookies_from_browser: &s
     add_runtime_args(&mut args, &status);
     add_cookie_args(&mut args, cookies_from_browser);
     args.push(safe_url.to_owned());
-    let output = hidden_command(yt_dlp).args(args).stdin(Stdio::null()).kill_on_drop(true).output().await.map_err(|e| format!("Nepodarilo sa spustiť yt-dlp: {e}"))?;
+    let child = hidden_command(yt_dlp)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("Nepodarilo sa spustiť yt-dlp: {e}"))?;
+    children::end_with_app(&child);
+    let output = child.wait_with_output().await.map_err(|e| format!("Čakanie na yt-dlp zlyhalo: {e}"))?;
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let code = classify_error(&detail);
@@ -639,6 +650,7 @@ async fn run_download(app: &AppHandle, state: &DownloadState, request: &Download
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("Nepodarilo sa spustiť yt-dlp: {e}"))?;
+    children::end_with_app(&child);
     let pid = child.id().ok_or_else(|| "Proces yt-dlp nemá platné PID.".to_string())?;
     if !state.runs_as(&request.id, pid) {
         end_process_tree(pid).await?;

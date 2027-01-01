@@ -56,6 +56,8 @@ export function reduceJobs(jobs: Job[], action: JobAction): Job[] {
       const { payload } = action;
       return change(payload.id, (job) => ({
         status: payload.status,
+        // After the page was loaded again the backend still goes on with its jobs.
+        current: job.current || isRunning(payload),
         percent: payload.percent ?? job.percent,
         speed: payload.speed ?? job.speed,
         eta: payload.eta ?? job.eta,

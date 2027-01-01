@@ -144,11 +144,16 @@ button:disabled { cursor: not-allowed; opacity: .52; }
 
 .history-card { margin-top: 16px; padding: 18px 20px 12px; }
 .section-title { display: flex; justify-content: space-between; align-items: center; padding-bottom: 11px; }
-.section-title > div { display: flex; align-items: center; gap: 8px; }.section-title h2 { margin: 0; font-size: 14px; }.section-title > button { background: transparent; color: var(--muted); font-size: 11px; }
-.history-item { display: grid; grid-template-columns: 46px 1fr 10px 30px; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
+.section-title > div { display: flex; align-items: center; gap: 8px; }.section-title h2 { margin: 0; font-size: 14px; }
+.history-item { display: grid; grid-template-columns: 46px 1fr 10px 30px 30px; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
 .history-item > img, .history-placeholder { width: 46px; height: 28px; object-fit: cover; border-radius: 6px; background: var(--surface-2); display: grid; place-items: center; color: var(--muted); }
 .history-item > div:nth-child(2) { min-width: 0; display: flex; flex-direction: column; }.history-item strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.history-item span { font-size: 10px; color: var(--muted); margin-top: 2px; }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #92a0ad; }.status-dot.completed { background: #21a366; }.status-dot.failed { background: var(--accent); }.status-dot.downloading, .status-dot.processing, .status-dot.starting { background: #e6a421; }
+.close-dialog { width: min(440px, calc(100% - 40px)); padding: 22px; border: 1px solid var(--border); border-radius: 16px; color: var(--text); background: var(--surface-solid); box-shadow: var(--shadow); }
+.close-dialog::backdrop { background: rgba(8, 14, 20, .5); }
+.close-dialog h2 { margin: 0 0 8px; font-size: 16px; }.close-dialog p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.close-dialog > div { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+.close-dialog button { height: 40px; padding: 0 16px; border-radius: 10px; font-size: 13px; font-weight: 650; }
 .empty { text-align: center; color: var(--muted); font-size: 12px; padding: 18px 0 24px; border-top: 1px solid var(--border); margin: 0; }
 footer { text-align: center; color: var(--muted); font-size: 10px; padding: 12px 20px 22px; }
 .spin { animation: spin .9s linear infinite; }
