@@ -9,6 +9,9 @@ src-tauri/resources/tools/licenses/
 *.log
 .DS_Store
 work/
+# Built installers; only the guide belongs to the repository.
+outputs/*
+!outputs/AKO_SPUSTIT.txt
 *.tsbuildinfo
 vite.config.js
 vite.config.d.ts

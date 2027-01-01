@@ -1,6 +1,6 @@
 [package]
 name = "streamforge"
-version = "0.1.4"
+version = "0.1.5"
 description = "Modern Windows GUI for yt-dlp"
 authors = ["StreamForge contributors"]
 edition = "2021"

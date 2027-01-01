@@ -2,22 +2,36 @@
 
 YouTube Downloader is a modern Windows 11 desktop wrapper around `yt-dlp`. It uses Tauri 2, Rust, React, TypeScript and Vite. It does not contain a custom YouTube extractor. This is an independent application, not affiliated with or endorsed by YouTube or Google.
 
-Version 0.1.4 supplies all Slovak Tauri-specific NSIS messages, fixing blank labels and upgrade choices when an earlier version is installed. The translation is configured through `customLanguageFiles` and included in source exports. Version 0.1.3 adds a persistent light/dark theme switch in the header and displays the version next to the application name. On first launch, the theme follows Windows. Version 0.1.2 fixes downloads of videos whose titles contain diacritics or other Unicode characters. All yt-dlp output uses UTF-8, and subprocess readers continue draining pipes if unexpected bytes occur. Version 0.1.1 renamed StreamForge to YouTube Downloader. The internal Tauri identifier, history key, executable crate name and environment overrides intentionally remain unchanged for compatibility with existing user data and tool updates.
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md) (in Slovak, as the app itself). The app was called StreamForge before version 0.1.1; the internal Tauri identifier, the storage keys, the executable crate name and the environment overrides keep that name so that existing user data and tool updates go on working.
 
 ## Features
 
-- YouTube URL validation and metadata preview: title, thumbnail, channel and duration
-- Auto/Best/8K/4K/1440p/1080p/720p quality caps
-- MP4, MKV and WebM output; Auto, AV1, VP9 and H.264 selection
+- preview of every YouTube and YouTube Music link, loaded by itself; a copied link is offered with one click
+- whole playlists and channels (up to 200 videos at a time) with a choice of videos
+- a queue with 1 to 3 downloads at once, each with its own progress, cancellation and retry
+- Auto/Best/8K/4K/1440p/1080p/720p quality caps that also fit vertical and wide-screen videos
+- MP4, MKV and WebM output; Auto, AV1, VP9 and H.264 selection; a compatible MP4 with H.264 and AAC for older players
+- the resolution in the file name, so the same video can be kept in several qualities
 - MP3, M4A and Opus audio extraction
 - manual and automatic subtitles with language patterns, plus thumbnail embedding
 - optional cookies from the user's own Edge, Chrome or Firefox profile
-- progress, speed, ETA, post-processing state and cancellation of the full process tree
-- persistent local history and one-click opening of the output folder
-- system light/dark theme and Windows 11-oriented layout
-- classified guidance for HTTP 403, age/login/cookies, PO Token, FFmpeg and JS runtime errors
+- new attempts by itself when YouTube refuses a request only for the moment (HTTP 403, bot check, network trouble)
+- safe closing: yt-dlp and FFmpeg always end with the app, and interrupted downloads can be continued from the history
+- history that opens Explorer with the file selected; remembered folder and settings
+- Windows notifications and progress on the taskbar icon
+- updates of the app from GitHub releases and a daily update of yt-dlp
+- light/dark theme with the app's own title bar
 
-The resolution choices are maximum-height caps: for example, 4K chooses the best available stream up to 2160p. A forced codec is strict; if YouTube has no matching stream, yt-dlp reports that no format is available. `Auto` is the safest choice.
+The resolution choices are caps named as YouTube names them: 1080p means up to 1920x1080, or 1080x1920 for a vertical video. A forced codec is strict; if YouTube has no matching stream, the app says so and suggests what to change. `Auto` is the safest choice. YouTube usually offers H.264 up to 1080p only, which also limits the compatible MP4.
+
+Files are named `Title [id] 1080p.mp4`, with the resolution that was really downloaded. A forced codec is named as well, such as `Title [id] H.264 1080p.mp4`.
+
+## What the app connects to
+
+- **YouTube**, through yt-dlp, and the thumbnails of the videos.
+- **GitHub**, for the latest release of this app at every start and of yt-dlp once a day. These are ordinary requests for public pages without any data about the user. Each can be switched off in the advanced settings.
+
+The clipboard is read only when the app starts or comes to the front. Anything but a YouTube link is dropped at once, nothing from it is stored, and this can be switched off too.
 
 ## Architecture in one minute
 
@@ -45,6 +59,14 @@ npm run icon
 npm run tauri:dev
 ```
 
+Tests and checks, which also run on GitHub for every push and pull request (`.github/workflows/ci.yml`):
+
+```powershell
+npm test
+npm run check
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
 The tool-preparation script downloads:
 
 - the latest official `yt-dlp.exe` and verifies it against the release `SHA2-256SUMS`;
@@ -70,10 +92,17 @@ npm run tauri:dev
 
 The result is written to:
 
-- `src-tauri\target\release\bundle\nsis\YouTube Downloader_0.1.4_x64-setup.exe`
-- `src-tauri\target\release\bundle\msi\YouTube Downloader_0.1.4_x64_en-US.msi`
+- `src-tauri\target\release\bundle\nsis\YouTube Downloader_0.1.5_x64-setup.exe`
+- `src-tauri\target\release\bundle\msi\YouTube Downloader_0.1.5_x64_en-US.msi`
 
-Run `scripts\export-release.ps1` to additionally create a portable ZIP and a source ZIP. Extract the entire portable ZIP and launch `YouTubeDownloader.exe`, keeping its `tools` folder alongside it. Local history and managed tools still use the user's application-data area.
+Run `scripts\export-release.ps1` to collect everything in `outputs`, under the names a release uses:
+
+- `YouTubeDownloader-0.1.5-setup.exe` and its `.sha256`
+- `YouTubeDownloader-0.1.5.msi`
+- `YouTubeDownloader-0.1.5-portable.zip`
+- `YouTubeDownloader-0.1.5-source.zip`
+
+Extract the entire portable ZIP and launch `YouTubeDownloader.exe`, keeping its `tools` folder alongside it. Local history and managed tools still use the user's application-data area.
 
 MSI creation requires the Windows VBSCRIPT optional feature. If it is disabled, build only the NSIS installer:
 
@@ -81,19 +110,29 @@ MSI creation requires the Windows VBSCRIPT optional feature. If it is disabled, 
 .\scripts\build-release.ps1 -NsisOnly
 ```
 
-The GitHub Actions workflow also creates both installers for a tag or a manual run. Production releases should be Authenticode-signed; signing secrets are intentionally not included in this repository.
+## Publishing a version
 
-## Updating yt-dlp
+1. Set the version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`, and write its section in `CHANGELOG.md`.
+2. Push a tag such as `v0.1.5`. The `Windows release` workflow checks that the versions agree, runs the tests, builds the installers, installs and updates the app on a clean machine, and publishes the release with the section from the changelog.
 
-Open advanced settings and choose **Aktualizovať yt-dlp**. The app calls the official stable self-updater on the per-user managed copy. FFmpeg and Deno should be refreshed with a new signed application release (or by rerunning the preparation script during a new build), because their archives are verified at build time.
+A manual run of the workflow does everything except publishing. Every installed copy then offers the new version by itself, so a tag reaches all users. Write `(skúšobná)` after the date in the changelog to publish a pre-release, which is never offered.
+
+Releases are not Authenticode-signed yet, so Windows warns about the installer when it is started by hand. Signing secrets are intentionally not included in this repository.
+
+## Updates
+
+**The app** (from version 0.1.5) asks GitHub for the latest release at every start. One click downloads the installer, checks it against the published SHA-256, installs it and opens the app again. It does not start while videos are being downloaded. The portable and the MSI version only announce the new version and open its page.
+
+**yt-dlp** is updated once a day at the start, or any time with **Aktualizovať teraz** in the advanced settings. The app calls the official stable self-updater on the per-user managed copy. FFmpeg and Deno should be refreshed with a new signed application release (or by rerunning the preparation script during a new build), because their archives are verified at build time.
 
 ## Troubleshooting
 
-- **403 / Forbidden:** update yt-dlp first. Retry later or check whether the video needs your authenticated browser session.
+- **403 / Forbidden or "not a bot":** the app tries again up to three times and updates yt-dlp before the last attempt. If that does not help, retry later or check whether the video needs your authenticated browser session.
 - **Age/login restriction:** sign into YouTube in your own browser, close active private windows if necessary, and select that browser under advanced settings.
 - **Cookies locked:** close the selected browser before retrying; yt-dlp must be able to read its profile database.
 - **PO Token required:** install only a provider supported by current official yt-dlp documentation. YouTube Downloader deliberately does not invent or scrape tokens.
-- **No matching formats:** switch codec to Auto, choose MKV, or select a lower quality cap.
+- **No matching formats:** switch codec to Auto or choose MKV.
+- **"Už je v priečinku":** the folder has this video in this quality already, so nothing was downloaded. Choose another quality or folder.
 - **FFmpeg/Deno missing:** run `scripts\prepare-tools.ps1` and rebuild, or set the corresponding environment override.
 
 ## Legal and licenses

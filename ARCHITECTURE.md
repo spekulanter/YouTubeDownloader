@@ -5,7 +5,7 @@ React / TypeScript UI
         │ typed Tauri commands and progress events
         ▼
 Rust command layer
-  URL and option validation ─ cancellation ─ error classification
+  URL and option validation ─ cancellation ─ error classification ─ new attempts
         │ argument array; no shell and no arbitrary CLI flags
         ▼
 managed yt-dlp.exe ── FFmpeg/ffprobe ── Deno runtime
@@ -13,14 +13,27 @@ managed yt-dlp.exe ── FFmpeg/ffprobe ── Deno runtime
 
 ## Boundaries
 
-- The React layer owns transient form state and a small, persistent download history in WebView local storage.
+- The React layer owns the form, the queue and its order. The settings, the history and the time of the next yt-dlp update are kept in WebView local storage and every value is checked when it is read back.
+- Each download has an ID. Rust runs whatever it is asked to start and reports progress by that ID; how many run at once is decided by the queue (`src/downloads.ts`, a pure reducer with tests).
 - Rust is the trust boundary. It accepts only YouTube HTTPS hosts and enumerated choices, checks the target directory, constructs a fixed output template, and starts `yt-dlp` directly without a command shell.
 - `yt-dlp` remains the only extractor. YouTube Downloader does not implement YouTube protocols, decrypt content, or synthesize authentication/PO tokens.
 - FFmpeg merges or remuxes selected streams and performs audio extraction. Deno supplies the restricted JavaScript runtime required by current YouTube challenge handling.
 
+## Downloads
+
+- **Quality.** `format_selector` limits the longest side and sorts by `-S res:N`, so a cap means the same for wide, vertical and ordinary videos.
+- **File name.** `%(title)s [%(id)s] <codec> <resolution>.<ext>`, with the codec only when it was chosen. Every quality therefore has its own file. When the file was there before, the result says so instead of reporting a download.
+- **New attempts.** `classify_error` turns the output of yt-dlp into a code. Temporary ones (403, bot check, network) are tried again up to three times, always with a newly read link; before the last attempt yt-dlp is updated if nothing else runs. Everything else is reported at once.
+- **yt-dlp in use.** A read-write lock lets any number of downloads and previews run together, while an update waits for them and keeps new ones waiting.
+- **Ending.** All child processes belong to a Windows job object (`children.rs`) that ends them with the app, also after a crash. What was not finished is shown as interrupted at the next start and continues from its partial files.
+
+## Updating the app
+
+`update.rs` reads the latest GitHub release of this repository, downloads `YouTubeDownloader-<version>-setup.exe` and compares it with the `.sha256` beside it. It starts the installer only for a copy installed by NSIS, with `/P /R /UPDATE`, and then ends the app. The checksum finds a damaged download; it does not protect from a forged release, which only a signature could do.
+
 ## Tool lifecycle
 
-Release builds stage verified tools in `src-tauri/resources/tools`. On first launch they are copied to the per-user Tauri app-data folder. The `yt-dlp` executable in that writable folder can use the official `yt-dlp --update-to stable` flow without replacing the application or writing into Program Files. A newer app release refreshes changed Deno/FFmpeg payloads but deliberately does not overwrite a newer self-updated `yt-dlp`.
+Release builds stage verified tools in `src-tauri/resources/tools`. On first launch they are copied to the per-user Tauri app-data folder. The `yt-dlp` executable in that writable folder is updated once a day with the official `yt-dlp --update-to stable` flow, without replacing the application or writing into Program Files. A newer app release refreshes changed Deno/FFmpeg payloads but deliberately does not overwrite a newer self-updated `yt-dlp`.
 
 Tool lookup order is: explicit `STREAMFORGE_*` environment override, managed app-data copy, bundled resource, then `PATH`. This permits development with system tools and production with self-contained installers.
 
@@ -28,6 +41,7 @@ Tool lookup order is: explicit `STREAMFORGE_*` environment override, managed app
 
 - No shell interpolation and no user-supplied extra arguments.
 - HTTPS and a fixed YouTube host allow-list.
+- The window gets only the permissions it uses (`capabilities/default.json`). It cannot read the clipboard: the backend does and passes on nothing but a YouTube link.
 - Tool downloads in the build script are verified with publisher-provided SHA-256 files.
 - Browser-cookie support is opt-in and restricted to known browser identifiers. Cookies are passed directly to yt-dlp and never returned to or stored by the UI.
 - PO Token failures are explained, not bypassed. A supported provider can be added later at the yt-dlp layer without changing the UI architecture.

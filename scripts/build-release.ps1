@@ -21,7 +21,8 @@ npm run icon
 if ($LASTEXITCODE -ne 0) { throw 'Application icon generation failed.' }
 
 if ($NsisOnly) {
-    npm run tauri:build -- --bundles nsis
+    # Not through "npm run": PowerShell swallows the -- that has to stand before --bundles.
+    npx tauri build --bundles nsis
 } else {
     npm run tauri:build
 }

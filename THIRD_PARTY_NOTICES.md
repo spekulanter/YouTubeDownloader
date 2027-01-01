@@ -10,6 +10,7 @@ This repository orchestrates or may redistribute the following independently mai
 | yt-dlp-ejs | https://github.com/yt-dlp/ejs | Unlicense with bundled third-party ISC/MIT components |
 | Deno | https://github.com/denoland/deno | MIT |
 | FFmpeg | https://ffmpeg.org | LGPL/GPL depending on build configuration; the selected Gyan essentials build is advertised as GPLv3 |
+| Rust libraries: reqwest, sha2, arboard, tauri-winrt-notification, tokio, windows-sys and others in `src-tauri/Cargo.lock` | https://crates.io | mostly MIT OR Apache-2.0 |
 | Lucide | https://github.com/lucide-icons/lucide | ISC |
 
 The build script verifies archive integrity but does not replace a release compliance review. Add the license texts from the exact staged release payloads to a public distribution and provide source/source-offer information where required.

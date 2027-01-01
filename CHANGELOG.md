@@ -1,6 +1,6 @@
 # Zmeny
 
-## [0.1.5] (pripravuje sa)
+## [0.1.5] 2027-01-01
 
 ### Nové
 - Fronta: naraz sa sťahujú 1 až 3 videá, ďalšie počkajú v poradí.
@@ -20,3 +20,15 @@
 - Zatvorenie okna počas sťahovania ukončí aj yt-dlp. Prerušené videá sa dajú obnoviť z histórie.
 - Zvislé videá a filmy so širokým obrazom sa sťahujú v kvalite, ktorú si vybral.
 - Odkazy z YouTube Music sa načítajú samy.
+
+## [0.1.4]
+- Inštalátor má všetky texty po slovensky aj pri aktualizácii staršej verzie.
+
+## [0.1.3]
+- Prepínač svetlého a tmavého režimu, ktorý si appka pamätá. Číslo verzie je vedľa názvu.
+
+## [0.1.2]
+- Opravené sťahovanie videí, ktoré majú v názve diakritiku alebo iné znaky Unicode.
+
+## [0.1.1]
+- StreamForge sa premenoval na YouTube Downloader.
