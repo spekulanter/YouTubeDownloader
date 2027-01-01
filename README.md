@@ -20,7 +20,7 @@ What changed in each version is in [CHANGELOG.md](CHANGELOG.md) (in Slovak, as t
 - history that opens Explorer with the file selected; remembered folder and settings
 - Windows notifications and progress on the taskbar icon
 - updates of the app from GitHub releases and a daily update of yt-dlp
-- light/dark theme with the app's own title bar
+- dark theme by default and a light one, with the app's own title bar
 
 The resolution choices are caps named as YouTube names them: 1080p means up to 1920x1080, or 1080x1920 for a vertical video. A forced codec is strict; if YouTube has no matching stream, the app says so and suggests what to change. `Auto` is the safest choice. YouTube usually offers H.264 up to 1080p only, which also limits the compatible MP4.
 

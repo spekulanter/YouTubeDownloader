@@ -3,35 +3,25 @@ import { useEffect, useState } from "react";
 type Theme = "light" | "dark";
 const THEME_KEY = "streamforge.theme.v1";
 
-function loadPreference(): Theme | null {
+/** Dark until the person chooses light. */
+export function themeFrom(saved: string | null): Theme {
+  return saved === "light" ? "light" : "dark";
+}
+
+function loadTheme(): Theme {
   try {
-    const saved = localStorage.getItem(THEME_KEY);
-    return saved === "light" || saved === "dark" ? saved : null;
+    return themeFrom(localStorage.getItem(THEME_KEY));
   } catch {
-    return null;
+    return themeFrom(null);
   }
 }
 
-function systemTheme(): Theme {
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
 export function initializeTheme() {
-  document.documentElement.dataset.theme = loadPreference() ?? systemTheme();
+  document.documentElement.dataset.theme = loadTheme();
 }
 
 export function useTheme() {
-  const [preference, setPreference] = useState(loadPreference);
-  const [system, setSystem] = useState(systemTheme);
-  const theme = preference ?? system;
-
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => setSystem(media.matches ? "dark" : "light");
-    media.addEventListener("change", onChange);
-    onChange();
-    return () => media.removeEventListener("change", onChange);
-  }, []);
+  const [theme, setTheme] = useState(loadTheme);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -39,7 +29,7 @@ export function useTheme() {
 
   function toggleTheme() {
     const next = theme === "dark" ? "light" : "dark";
-    setPreference(next);
+    setTheme(next);
     try {
       localStorage.setItem(THEME_KEY, next);
     } catch {
