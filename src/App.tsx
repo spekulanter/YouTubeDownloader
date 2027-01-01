@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { backend } from "./api";
+import { useSettings } from "./settings";
 import { useTheme } from "./theme";
 import { version } from "../package.json";
 import type {
@@ -71,17 +72,11 @@ function App() {
   const [url, setUrl] = useState("");
   const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
   const [loadingMetadata, setLoadingMetadata] = useState(false);
-  const [mode, setMode] = useState<"video" | "audio">("video");
-  const [quality, setQuality] = useState<Quality>("auto");
-  const [container, setContainer] = useState<VideoContainer>("mp4");
-  const [audioFormat, setAudioFormat] = useState<AudioFormat>("mp3");
-  const [codec, setCodec] = useState<Codec>("auto");
-  const [subtitles, setSubtitles] = useState(false);
-  const [autoSubtitles, setAutoSubtitles] = useState(false);
-  const [subtitleLanguages, setSubtitleLanguages] = useState("sk.*,en.*");
-  const [thumbnail, setThumbnail] = useState(true);
-  const [cookies, setCookies] = useState<CookieBrowser>("none");
-  const [outputDir, setOutputDir] = useState("");
+  const [settings, changeSettings] = useSettings();
+  const {
+    outputDir, mode, quality, container, audioFormat, codec,
+    subtitles, autoSubtitles, subtitleLanguages, thumbnail, cookies,
+  } = settings;
   const [advanced, setAdvanced] = useState(false);
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>(loadHistory);
@@ -155,8 +150,8 @@ function App() {
 
   async function chooseFolder() {
     try {
-      const selected = await open({ directory: true, multiple: false, title: "Vyber cieľový priečinok" });
-      if (typeof selected === "string") setOutputDir(selected);
+      const selected = await open({ directory: true, multiple: false, title: "Vyber cieľový priečinok", defaultPath: outputDir || undefined });
+      if (typeof selected === "string") changeSettings({ outputDir: selected });
     } catch (e) {
       setError(String(e));
     }
@@ -287,7 +282,7 @@ function App() {
 
         {advanced && (
           <section className="advanced-panel">
-            <Select label="Cookies z prehliadača" value={cookies} onChange={(v) => setCookies(v as CookieBrowser)} options={[["none", "Nepoužiť"], ["edge", "Microsoft Edge"], ["chrome", "Google Chrome"], ["firefox", "Firefox"]]} />
+            <Select label="Cookies z prehliadača" value={cookies} onChange={(v) => changeSettings({ cookies: v as CookieBrowser })} options={[["none", "Nepoužiť"], ["edge", "Microsoft Edge"], ["chrome", "Google Chrome"], ["firefox", "Firefox"]]} />
             <p>Použi vlastnú prihlásenú reláciu. Cookies spracuje priamo yt-dlp a aplikácia ich neukladá.</p>
             <button className="text-button" onClick={updateYtDlp} disabled={updating || !!busy || !tools?.ytDlp.available}>
               <RefreshCw className={updating ? "spin" : ""} size={15} /> Aktualizovať yt-dlp
@@ -317,34 +312,34 @@ function App() {
 
             <section className="settings-card">
               <div className="mode-switch" role="tablist">
-                <button className={mode === "video" ? "active" : ""} onClick={() => setMode("video")}><FileVideo2 size={17} /> Video</button>
-                <button className={mode === "audio" ? "active" : ""} onClick={() => setMode("audio")}><FileAudio size={17} /> Iba audio</button>
+                <button className={mode === "video" ? "active" : ""} onClick={() => changeSettings({ mode: "video" })}><FileVideo2 size={17} /> Video</button>
+                <button className={mode === "audio" ? "active" : ""} onClick={() => changeSettings({ mode: "audio" })}><FileAudio size={17} /> Iba audio</button>
               </div>
 
               <div className="settings-grid">
                 {mode === "video" ? (
                   <>
-                    <Select label="Kvalita" value={quality} onChange={(v) => setQuality(v as Quality)} options={[
+                    <Select label="Kvalita" value={quality} onChange={(v) => changeSettings({ quality: v as Quality })} options={[
                       ["auto", "Auto (odporúčané)"], ["best", "Najlepšia"], ["4320", "8K"], ["2160", "4K"],
                       ["1440", "1440p"], ["1080", "1080p"], ["720", "720p"],
                     ]} />
-                    <Select label="Kontajner" value={container} onChange={(v) => setContainer(v as VideoContainer)} options={[["mp4", "MP4"], ["mkv", "MKV"], ["webm", "WebM"]]} />
-                    <Select label="Video kodek" value={codec} onChange={(v) => setCodec(v as Codec)} options={[["auto", "Auto"], ["av1", "AV1"], ["vp9", "VP9"], ["h264", "H.264"]]} />
+                    <Select label="Kontajner" value={container} onChange={(v) => changeSettings({ container: v as VideoContainer })} options={[["mp4", "MP4"], ["mkv", "MKV"], ["webm", "WebM"]]} />
+                    <Select label="Video kodek" value={codec} onChange={(v) => changeSettings({ codec: v as Codec })} options={[["auto", "Auto"], ["av1", "AV1"], ["vp9", "VP9"], ["h264", "H.264"]]} />
                   </>
                 ) : (
-                  <Select label="Audio formát" value={audioFormat} onChange={(v) => setAudioFormat(v as AudioFormat)} options={[["mp3", "MP3"], ["m4a", "M4A"], ["opus", "Opus"]]} />
+                  <Select label="Audio formát" value={audioFormat} onChange={(v) => changeSettings({ audioFormat: v as AudioFormat })} options={[["mp3", "MP3"], ["m4a", "M4A"], ["opus", "Opus"]]} />
                 )}
               </div>
 
               <div className="option-row">
-                {mode === "video" && <Toggle checked={subtitles} onChange={setSubtitles} icon={<Subtitles size={18} />} label="Titulky" description="Stiahnuť a vložiť do súboru" />}
-                <Toggle checked={thumbnail} onChange={setThumbnail} icon={<Image size={18} />} label="Thumbnail" description={(mode === "video" && container === "webm") || (mode === "audio" && audioFormat === "opus") ? "Uložiť náhľad vedľa súboru" : "Uložiť a vložiť náhľad"} />
+                {mode === "video" && <Toggle checked={subtitles} onChange={(v) => changeSettings({ subtitles: v })} icon={<Subtitles size={18} />} label="Titulky" description="Stiahnuť a vložiť do súboru" />}
+                <Toggle checked={thumbnail} onChange={(v) => changeSettings({ thumbnail: v })} icon={<Image size={18} />} label="Thumbnail" description={(mode === "video" && container === "webm") || (mode === "audio" && audioFormat === "opus") ? "Uložiť náhľad vedľa súboru" : "Uložiť a vložiť náhľad"} />
               </div>
 
               {subtitles && mode === "video" && (
                 <div className="sub-options">
-                  <label>Jazyky <input value={subtitleLanguages} onChange={(e) => setSubtitleLanguages(e.target.value)} placeholder="sk.*,en.*" /></label>
-                  <label className="check"><input type="checkbox" checked={autoSubtitles} onChange={(e) => setAutoSubtitles(e.target.checked)} /> Aj automatické titulky</label>
+                  <label>Jazyky <input value={subtitleLanguages} onChange={(e) => changeSettings({ subtitleLanguages: e.target.value })} placeholder="sk.*,en.*" /></label>
+                  <label className="check"><input type="checkbox" checked={autoSubtitles} onChange={(e) => changeSettings({ autoSubtitles: e.target.checked })} /> Aj automatické titulky</label>
                 </div>
               )}
 
