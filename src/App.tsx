@@ -28,6 +28,7 @@ import { errorText, statusText } from "./labels";
 import { useSettings } from "./settings";
 import { useTheme } from "./theme";
 import { useDownloads } from "./useDownloads";
+import { isVideoLink } from "./youtube";
 import { version } from "../package.json";
 import type {
   AudioFormat,
@@ -80,7 +81,7 @@ function App() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      if (/^https:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//i.test(url)) void fetchMetadata();
+      if (isVideoLink(url)) void fetchMetadata();
     }, 650);
     return () => window.clearTimeout(timer);
     // Deliberately react only to URL edits; cookie changes are applied on the next explicit load.
