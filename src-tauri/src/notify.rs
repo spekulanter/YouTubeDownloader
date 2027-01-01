@@ -50,7 +50,39 @@ fn show(app: &AppHandle, title: &str, text: &str, clicked: impl Fn() + Send + 's
         .map_err(|e| format!("Oznámenie sa nepodarilo zobraziť: {e}"))
 }
 
-#[cfg(not(windows))]
+/// A click brings the app to the front by itself. macOS asks for permission the first time,
+/// and when the answer is no, nothing is shown.
+#[cfg(target_os = "macos")]
+fn show(_app: &AppHandle, title: &str, text: &str, _clicked: impl Fn() + Send + 'static) -> Result<(), String> {
+    use block2::RcBlock;
+    use objc2::runtime::Bool;
+    use objc2_foundation::{NSError, NSString};
+    use objc2_user_notifications::{
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNUserNotificationCenter,
+    };
+
+    // The system ends a program that asks for this from outside of an .app, such as one in
+    // development.
+    let bundled = std::env::current_exe().is_ok_and(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"));
+    if !bundled {
+        return Ok(());
+    }
+    let content = UNMutableNotificationContent::new();
+    content.setTitle(&NSString::from_str(title));
+    content.setBody(&NSString::from_str(text));
+    // The same name for all, so a newer one replaces the older.
+    let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str("downloads"), &content, None);
+    let answered = RcBlock::new(move |allowed: Bool, _: *mut NSError| {
+        if allowed.as_bool() {
+            UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&request, None);
+        }
+    });
+    UNUserNotificationCenter::currentNotificationCenter()
+        .requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert, &answered);
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn show(_app: &AppHandle, _title: &str, _text: &str, _clicked: impl Fn() + Send + 'static) -> Result<(), String> {
     Ok(())
 }

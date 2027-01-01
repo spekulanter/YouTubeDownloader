@@ -45,3 +45,7 @@ Tool lookup order is: explicit `STREAMFORGE_*` environment override, managed app
 - Tool downloads in the build script are verified with publisher-provided SHA-256 files.
 - Browser-cookie support is opt-in and restricted to known browser identifiers. Cookies are passed directly to yt-dlp and never returned to or stored by the UI.
 - PO Token failures are explained, not bypassed. A supported provider can be added later at the yt-dlp layer without changing the UI architecture.
+
+## What differs on macOS
+
+`tauri.macos.conf.json` replaces the window of `tauri.conf.json`: the system draws its three buttons over the app's own title bar, so `TitleBar.tsx` leaves room for them and draws none (`src/platform.ts` tells the systems apart). `mac.rs` has the Slovak menu of the app; its item for quitting closes the window, so the question about running downloads is asked. Quitting from the Dock skips that question, the downloads end all the same. `notify.rs` uses the notification center of each system, and Safari is offered as a source of cookies.

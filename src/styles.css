@@ -44,6 +44,9 @@ button { color: inherit; }
 
 .app-shell { height: 100vh; display: flex; flex-direction: column; }
 .titlebar { flex: none; height: 48px; display: flex; align-items: center; gap: 10px; padding-left: 14px; border-bottom: 1px solid var(--border); background: var(--surface-solid); user-select: none; }
+/* The three buttons of a Mac are there; in full screen they hide. */
+.titlebar.beside-mac-buttons { padding-left: 86px; }
+.titlebar.mac { padding-right: 8px; }
 .titlebar h1 { font-size: 14px; margin: 0; letter-spacing: -0.01em; white-space: nowrap; }
 .brand-mark { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; color: white; background: linear-gradient(145deg, #ff5364, #e32239); }
 .window-buttons { display: flex; align-self: stretch; }

@@ -1,4 +1,6 @@
 mod children;
+#[cfg(target_os = "macos")]
+mod mac;
 mod notify;
 mod update;
 
@@ -317,7 +319,7 @@ fn validate_request(request: &DownloadRequest) -> Result<PathBuf, String> {
     if request.mode == "video" && request.container == "webm" && request.codec == "h264" {
         return Err("WebM nepodporuje H.264. Vyber Auto, AV1 alebo VP9, prípadne MP4/MKV.".into());
     }
-    validate_choice(&request.cookies_from_browser, &["none", "edge", "chrome", "firefox"], "prehliadač")?;
+    validate_choice(&request.cookies_from_browser, BROWSERS, "prehliadač")?;
     if request.subtitle_languages.len() > 120
         || !request.subtitle_languages.chars().all(|c| c.is_ascii_alphanumeric() || ".,*_-".contains(c))
     {
@@ -487,7 +489,7 @@ async fn get_tool_status(app: AppHandle) -> Result<ToolStatus, String> {
 #[tauri::command]
 async fn get_metadata(app: AppHandle, previews: State<'_, PreviewState>, url: String, cookies_from_browser: String) -> Result<VideoMetadata, String> {
     let safe_url = validate_youtube_url(&url)?;
-    validate_choice(&cookies_from_browser, &["none", "edge", "chrome", "firefox"], "prehliadač")?;
+    validate_choice(&cookies_from_browser, BROWSERS, "prehliadač")?;
     let value = ask_patiently(&app, &previews, &safe_url, &cookies_from_browser, &["--no-playlist", "--skip-download"]).await?;
     let text = |name: &str| value.get(name).and_then(|v| v.as_str()).map(str::to_string);
     Ok(VideoMetadata {
@@ -505,7 +507,7 @@ async fn get_metadata(app: AppHandle, previews: State<'_, PreviewState>, url: St
 #[tauri::command]
 async fn get_playlist(app: AppHandle, previews: State<'_, PreviewState>, url: String, cookies_from_browser: String) -> Result<Playlist, String> {
     let safe_url = validate_youtube_url(&url)?;
-    validate_choice(&cookies_from_browser, &["none", "edge", "chrome", "firefox"], "prehliadač")?;
+    validate_choice(&cookies_from_browser, BROWSERS, "prehliadač")?;
     let most = format!("1:{MOST_ENTRIES}");
     let value = ask_patiently(&app, &previews, &safe_url, &cookies_from_browser, &["--flat-playlist", "--yes-playlist", "-I", &most]).await?;
     let playlist = playlist_in(&value);
@@ -620,6 +622,12 @@ async fn ask(app: &AppHandle, url: &str, cookies_from_browser: &str, how: &[&str
     }
     serde_json::from_slice(&output.stdout).map_err(|e| format!("Neplatná odpoveď yt-dlp: {e}").into())
 }
+
+/// Whose cookies can be used, the same as in platform.ts.
+#[cfg(target_os = "macos")]
+const BROWSERS: &[&str] = &["none", "safari", "edge", "chrome", "firefox"];
+#[cfg(not(target_os = "macos"))]
+const BROWSERS: &[&str] = &["none", "edge", "chrome", "firefox"];
 
 /// The container as FFmpeg and yt-dlp call it.
 fn container_name(request: &DownloadRequest) -> &str {
@@ -1047,7 +1055,10 @@ fn last_meaningful_line(value: &str) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(mac::menu).on_menu_event(mac::chosen);
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(DownloadState::default())
         .manage(KnownTools::default())
@@ -1074,8 +1085,12 @@ pub fn run() {
             update::install_update,
             update::open_release_page
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running StreamForge");
+        .build(tauri::generate_context!())
+        .expect("error while running StreamForge")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            mac::happened(_app, _event);
+        });
 }
 
 #[cfg(test)]
@@ -1325,6 +1340,13 @@ mod tests {
         assert_eq!(classify_error("Sign in to confirm your age"), "age_restricted");
         assert_eq!(classify_error("A PO Token is required"), "po_token");
         assert_eq!(classify_error("ERROR: [youtube] x: Private video. Sign in if you've been granted access"), "login_required");
+        // Safari on a Mac that did not allow the app to read the whole disk.
+        for text in [
+            "FileNotFoundError: could not find safari cookies database",
+            "PermissionError: [Errno 1] Operation not permitted: '/Users/x/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies'",
+        ] {
+            assert_eq!(classify_error(text), "cookies_required", "{text}");
+        }
     }
 
     #[test]

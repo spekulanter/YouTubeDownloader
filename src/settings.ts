@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { cookieBrowsers } from "./platform";
 import type { AudioFormat, Codec, CookieBrowser, Quality, VideoContainer } from "./types";
 
 const SETTINGS_KEY = "streamforge.settings.v1";
@@ -62,7 +63,7 @@ const isValid: Record<keyof Settings, (value: unknown) => boolean> = {
   autoSubtitles: isBoolean,
   subtitleLanguages: (value) => typeof value === "string" && /^[A-Za-z0-9.,*_-]{1,120}$/.test(value),
   thumbnail: isBoolean,
-  cookies: oneOf("none", "edge", "chrome", "firefox"),
+  cookies: oneOf("none", ...cookieBrowsers.map(([id]) => id)),
   parallel: (value) => value === 1 || value === 2 || value === 3,
   checkUpdates: isBoolean,
   notifications: isBoolean,

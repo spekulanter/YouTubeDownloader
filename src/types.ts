@@ -3,7 +3,7 @@ export type Quality = "auto" | "best" | "4320" | "2160" | "1440" | "1080" | "720
 export type VideoContainer = "mp4" | "mp4-h264" | "mkv" | "webm";
 export type AudioFormat = "mp3" | "m4a" | "opus";
 export type Codec = "auto" | "av1" | "vp9" | "h264";
-export type CookieBrowser = "none" | "edge" | "chrome" | "firefox";
+export type CookieBrowser = "none" | "safari" | "edge" | "chrome" | "firefox";
 
 export interface VideoMetadata {
   id: string;

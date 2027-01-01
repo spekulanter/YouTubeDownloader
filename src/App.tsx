@@ -32,6 +32,7 @@ import { UpdateCard, UpdateSettings } from "./components/Update";
 import { isUpdateDue, planUpdate } from "./daily";
 import { isUnfinished } from "./downloads";
 import { errorText, formatDuration, statusText } from "./labels";
+import { cookieBrowsers, isMac } from "./platform";
 import { useSettings } from "./settings";
 import { useTheme } from "./theme";
 import { useCopiedLink } from "./useCopiedLink";
@@ -263,8 +264,12 @@ function App() {
 
           {advanced && (
             <section className="advanced-panel">
-              <Select label="Cookies z prehliadača" value={cookies} onChange={(v) => changeSettings({ cookies: v as CookieBrowser })} options={[["none", "Nepoužiť"], ["edge", "Microsoft Edge"], ["chrome", "Google Chrome"], ["firefox", "Firefox"]]} />
-              <p>Použi vlastnú prihlásenú reláciu. Cookies spracuje priamo yt-dlp a aplikácia ich neukladá.</p>
+              <Select label="Cookies z prehliadača" value={cookies} onChange={(v) => changeSettings({ cookies: v as CookieBrowser })} options={[["none", "Nepoužiť"], ...cookieBrowsers]} />
+              <p>
+                {cookies === "safari"
+                  ? "Cookies zo Safari macOS chráni: appke treba povoliť prístup k celému disku (Systémové nastavenia, Súkromie a bezpečnosť, Full Disk Access). Jednoduchšie a bezpečnejšie je prihlásiť sa vo Firefoxe a vybrať ten."
+                  : "Použi vlastnú prihlásenú reláciu. Cookies spracuje priamo yt-dlp a aplikácia ich neukladá."}
+              </p>
               <CheckRow label="Aktualizovať yt-dlp raz denne pri spustení" hint={`${tools?.ytDlp.version ? `Máš verziu ${tools.ytDlp.version}. ` : ""}Keď YouTube niečo zmení, staršia verzia prestane sťahovať.`}
                 checked={settings.updateYtDlp} onChange={(on) => changeSettings({ updateYtDlp: on })}>
                 <button className="text-button" onClick={() => void updateYtDlp()} disabled={updating || unfinished > 0 || !tools?.ytDlp.available}>
@@ -273,7 +278,7 @@ function App() {
               </CheckRow>
               <CheckRow label="Ponúknuť skopírovaný odkaz" hint="Keď sa vrátiš do appky, pozrie sa, či je v schránke odkaz na YouTube. Nič iné zo schránky nečíta ani neukladá."
                 checked={settings.offerCopied} onChange={(on) => changeSettings({ offerCopied: on })} />
-              <CheckRow label="Oznámiť, keď sa sťahovanie dokončí alebo zlyhá" hint="Oznámenie Windows sa ukáže, len keď máš v popredí iné okno. Kliknutím naň sa vrátiš do appky."
+              <CheckRow label="Oznámiť, keď sa sťahovanie dokončí alebo zlyhá" hint={`Oznámenie sa ukáže, len keď máš v popredí iné okno. Kliknutím naň sa vrátiš do appky.${isMac ? " Pri prvom ťa macOS požiada o povolenie." : ""}`}
                 checked={settings.notifications} onChange={(on) => changeSettings({ notifications: on })} />
               <UpdateSettings update={update} atStart={settings.checkUpdates} onAtStart={(checkUpdates) => changeSettings({ checkUpdates })} />
             </section>

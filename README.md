@@ -18,7 +18,7 @@ What changed in each version is in [CHANGELOG.md](CHANGELOG.md) (in Slovak, as t
 - new attempts by itself when YouTube refuses a request only for the moment (HTTP 403, bot check, network trouble)
 - safe closing: yt-dlp and FFmpeg always end with the app, and interrupted downloads can be continued from the history
 - history that opens Explorer with the file selected; remembered folder and settings
-- Windows notifications and progress on the taskbar icon
+- system notifications and progress on the icon in the taskbar or the Dock
 - updates of the app from GitHub releases and a daily update of yt-dlp
 - dark theme by default and a light one, with the app's own title bar
 
