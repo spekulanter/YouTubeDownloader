@@ -1,7 +1,7 @@
-name: Windows release
+name: Release
 
-# A tag like v0.1.5 tests the app, builds the installers, tries them and publishes them as
-# a release. Every installed copy then offers that version by itself; a pre-release is never
+# A tag like v0.1.5 tests the app, builds it for Windows and macOS, tries both and publishes
+# them as a release. Every installed copy then offers that version by itself; a pre-release is never
 # offered. Write "(skúšobná)" after the date in CHANGELOG.md to publish a pre-release, and
 # untick "pre-release" on GitHub once it has proved itself.
 # A manual run does everything except publishing.
@@ -69,9 +69,12 @@ jobs:
           path: release/*
           if-no-files-found: error
 
+  mac:
+    uses: ./.github/workflows/mac.yml
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -81,7 +84,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: youtube-downloader-windows
+          pattern: youtube-downloader-*
+          merge-multiple: true
           path: release
       - name: Publish
         shell: pwsh

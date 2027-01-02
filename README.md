@@ -1,6 +1,6 @@
 # YouTube Downloader
 
-YouTube Downloader is a modern Windows 11 desktop wrapper around `yt-dlp`. It uses Tauri 2, Rust, React, TypeScript and Vite. It does not contain a custom YouTube extractor. This is an independent application, not affiliated with or endorsed by YouTube or Google.
+YouTube Downloader is a modern desktop wrapper around `yt-dlp` for Windows 10 and 11 and for macOS 13.3 or newer on Apple Silicon. Phones have [an app of their own](https://github.com/spekulanter/YouTubeDownloaderAndroid). It uses Tauri 2, Rust, React, TypeScript and Vite. It does not contain a custom YouTube extractor. This is an independent application, not affiliated with or endorsed by YouTube or Google.
 
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md) (in Slovak, as the app itself). The app was called StreamForge before version 0.1.1; the internal Tauri identifier, the storage keys, the executable crate name and the environment overrides keep that name so that existing user data and tool updates go on working.
 
@@ -124,18 +124,30 @@ MSI creation requires the Windows VBSCRIPT optional feature. If it is disabled, 
 .\scripts\build-release.ps1 -NsisOnly
 ```
 
+## Build the macOS disk image
+
+On a Mac with Apple Silicon:
+
+```
+pwsh scripts/prepare-tools.ps1
+npm run tauri:build
+bash scripts/export-mac.sh
+```
+
+The image is then `outputs/YouTubeDownloader-0.2.0-macos-arm64.dmg`, with its `.sha256`. GitHub builds one for every push too, as the artifact `youtube-downloader-macos` of the `CI` workflow.
+
 ## Publishing a version
 
 1. Set the version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`, and write its section in `CHANGELOG.md`.
-2. Push a tag such as `v0.2.0`. The `Windows release` workflow checks that the versions agree, runs the tests, builds the installers, installs and updates the app on a clean machine, and publishes the release with the section from the changelog.
+2. Push a tag such as `v0.2.0`. The `Release` workflow checks that the versions agree, runs the tests, builds the app for Windows and macOS, installs and tries it on a clean machine of each, and publishes the release with the section from the changelog.
 
 A manual run of the workflow does everything except publishing. Every installed copy then offers the new version by itself, so a tag reaches all users. Write `(skúšobná)` after the date in the changelog to publish a pre-release, which is never offered.
 
-Releases are not Authenticode-signed yet, so Windows warns about the installer when it is started by hand. Signing secrets are intentionally not included in this repository.
+Releases are not Authenticode-signed yet, so Windows warns about the installer when it is started by hand, and macOS has to be told to open the app. Signing secrets are intentionally not included in this repository.
 
 ## Updates
 
-**The app** (from version 0.1.5) asks GitHub for the latest release at every start. One click downloads the installer, checks it against the published SHA-256, installs it and opens the app again. It does not start while videos are being downloaded. The portable and the MSI version only announce the new version and open its page.
+**The app** (from version 0.1.5) asks GitHub for the latest release at every start. One click downloads the installer, checks it against the published SHA-256, installs it and opens the app again. It does not start while videos are being downloaded. The portable, the MSI and the macOS version only announce the new version and open its page.
 
 **yt-dlp** is updated once a day at the start, or any time with **Aktualizovať teraz** in the advanced settings. The app calls the official stable self-updater on the per-user managed copy. FFmpeg and Deno should be refreshed with a new signed application release (or by rerunning the preparation script during a new build), because their archives are verified at build time.
 

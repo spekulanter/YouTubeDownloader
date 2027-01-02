@@ -9,8 +9,14 @@ if (-not $found.Success -or -not $found.Groups[2].Value.Trim()) { throw "CHANGEL
 $foot = @"
 
 ---
-**Inštalácia:** stiahni ``YouTubeDownloader-$Version-setup.exe`` a spusti ho. Potrebuje 64-bitový Windows 10 alebo 11.
+**Windows:** stiahni ``YouTubeDownloader-$Version-setup.exe`` a spusti ho. Potrebuje 64-bitový Windows 10 alebo 11.
 Inštalátor nie je digitálne podpísaný, preto Windows pri prvom spustení upozorní: klikni na „Ďalšie informácie“
-a „Aj tak spustiť“. Ďalšie verzie ti už ponúkne appka sama.
+a „Aj tak spustiť“.
+
+**Mac:** stiahni ``YouTubeDownloader-$Version-macos-arm64.dmg``, otvor ho a presuň appku do priečinka Aplikácie.
+Potrebuje procesor Apple (M1 a novší) a macOS 13.3 alebo novší. Appku neschválil Apple, preto ju macOS prvýkrát neotvorí:
+zavri varovanie a v Nastaveniach systému > Súkromie a bezpečnosť daj „Napriek tomu otvoriť“.
+
+Ďalšie verzie ti už ponúkne appka sama.
 "@
 [pscustomobject]@{ Text = $found.Groups[2].Value.Trim() + "`n" + $foot; Trial = $found.Groups[1].Value -match 'skúšobná' }
