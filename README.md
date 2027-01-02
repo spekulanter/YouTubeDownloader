@@ -139,7 +139,8 @@ The image is then `outputs/YouTubeDownloader-0.2.0-macos-arm64.dmg`, with its `.
 ## Publishing a version
 
 1. Set the version in `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`, and write its section in `CHANGELOG.md`.
-2. Push a tag such as `v0.2.0`. The `Release` workflow checks that the versions agree, runs the tests, builds the app for Windows and macOS, installs and tries it on a clean machine of each, and publishes the release with the section from the changelog.
+2. Push the commit and wait until `CI` passes. It also builds the disk image for macOS and tries it on a Mac.
+3. Push a tag such as `v0.2.0`. The `Release` workflow checks that the versions agree, runs the tests, builds the installers for Windows, installs and updates the app on a clean machine, and publishes everything, with the disk image from `CI` and the section from the changelog.
 
 A manual run of the workflow does everything except publishing. Every installed copy then offers the new version by itself, so a tag reaches all users. Write `(skúšobná)` after the date in the changelog to publish a pre-release, which is never offered.
 
